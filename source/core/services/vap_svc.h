@@ -126,6 +126,8 @@ typedef struct {
     unsigned char          new_bss_scan_retry;
     unsigned int           go_to_channel;
     unsigned int           go_to_channel_width;
+    unsigned int new_bss_channel; // channel of the next requested BSSID, 0: channel of the radio
+    bool new_bss_on_channel; // new_bss was requested with its channel: leave the parent only if it is found there
     unsigned int           channel_change_pending_map;
     int                    ext_connect_algo_processor_id;
     int                    ext_scan_result_timeout_handler_id;
