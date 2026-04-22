@@ -4681,6 +4681,8 @@ void handle_command_event(wifi_ctrl_t *ctrl, void *data, unsigned int len,
     case wifi_event_type_start_inst_msmt:
     case wifi_event_type_stop_inst_msmt:
     case wifi_event_type_xfinity_rrm:
+    case wifi_event_type_backhaul_steer:
+    case wifi_event_type_backhaul_steer_result:
         // not handle here
         break;
     default:
