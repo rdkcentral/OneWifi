@@ -420,6 +420,22 @@ static int init_vap_config_default(int vap_index, wifi_vap_info_t *config,
             wifi_util_error_print(WIFI_DB, "%s:%d: Incorrect password length %d for vap '%s'\n", __func__, __LINE__, strlen(cfg.u.sta_info.security.u.key.key), vap_name);
             strncpy(cfg.u.sta_info.security.u.key.key, INVALID_KEY, sizeof(cfg.u.sta_info.security.u.key.key));
         }
+
+#ifdef UWM_EXT_WPS_SUPPORT
+        // Set valid_bh_credentials: 1 if SSID is not vap_name and key is not INVALID_KEY
+        int cmp_ssid_ne_vap = (strcmp(cfg.u.sta_info.ssid, vap_name) != 0);
+        int cmp_key_ne_invalid = (strcmp((char *)cfg.u.sta_info.security.u.key.key, INVALID_KEY) != 0);
+        if (cmp_ssid_ne_vap && cmp_key_ne_invalid) {
+            cfg.u.sta_info.valid_bh_credentials = TRUE;
+            wifi_util_info_print(WIFI_DB, "%s:%d: Set valid_bh_credentials=1 for vap '%s' (SSID=%s)\n",
+                __func__, __LINE__, vap_name, cfg.u.sta_info.ssid);
+        } else {
+            cfg.u.sta_info.valid_bh_credentials = FALSE;
+            wifi_util_dbg_print(WIFI_DB, "%s:%d: Set valid_bh_credentials=0 for vap '%s' (SSID=%s, key=%s)\n", __func__, __LINE__, vap_name,
+                cfg.u.sta_info.ssid, (strcmp((char *)cfg.u.sta_info.security.u.key.key, INVALID_KEY) == 0 ? "INVALID" : "valid"));
+        }
+#endif
+
         cfg.u.sta_info.scan_params.channel.band = band;
         cfg.u.sta_info.scan_params.channel.channel = 0;
         cfg.u.sta_info.conn_status = wifi_connection_status_disabled;
@@ -467,7 +483,12 @@ static int init_vap_config_default(int vap_index, wifi_vap_info_t *config,
         if (isVapPrivate(vap_index)) {
             cfg.u.bss_info.vapStatsEnable = true;
             cfg.u.bss_info.wpsPushButton = 0;
+#ifdef UWM_CTRL_WPS_SUPPORT
+            /* WPS is carried by the dedicated onboarding VAPs only. */
+            cfg.u.bss_info.wps.enable = false;
+#else
             cfg.u.bss_info.wps.enable = true;
+#endif /* UWM_CTRL_WPS_SUPPORT */
             cfg.u.bss_info.rapidReconnectEnable = true;
         } else {
             cfg.u.bss_info.vapStatsEnable = false;
@@ -692,6 +713,34 @@ static int init_vap_config_default(int vap_index, wifi_vap_info_t *config,
                 strncpy(cfg.u.bss_info.security.u.key.key, INVALID_KEY, sizeof(cfg.u.bss_info.security.u.key.key));
             }
         }
+
+#ifdef UWM_CTRL_WPS_SUPPORT
+        if (is_vap_onboarding(&wifi_hal_cap_obj->wifi_prop, vap_index)) {
+            const char *onboarding_ssid = (band == WIFI_FREQUENCY_2_4_BAND) ? "onboarding_2G" :
+                ((band == WIFI_FREQUENCY_5_BAND || band == WIFI_FREQUENCY_5L_BAND || band == WIFI_FREQUENCY_5H_BAND) ?
+                    "onboarding_5G" : "onboarding");
+            strncpy(cfg.u.bss_info.ssid, onboarding_ssid, sizeof(cfg.u.bss_info.ssid)-1);
+            cfg.u.bss_info.ssid[sizeof(cfg.u.bss_info.ssid)-1] = '\0';
+            strncpy(cfg.u.bss_info.security.u.key.key, WPS_ONBOARDING_PASSKEY, sizeof(cfg.u.bss_info.security.u.key.key)-1);
+            cfg.u.bss_info.security.mode       = wifi_security_mode_wpa2_personal;
+            cfg.u.bss_info.security.encr       = wifi_encryption_aes;
+            cfg.u.bss_info.security.mfp        = wifi_mfp_cfg_optional;
+            cfg.u.bss_info.security.u.key.type = wifi_security_key_type_psk;
+            cfg.u.bss_info.security.wpa3_transition_disable = false;
+            cfg.u.bss_info.wps.enable          = false;
+            cfg.u.bss_info.wps.methods         = WIFI_ONBOARDINGMETHODS_PUSHBUTTON;
+            cfg.u.bss_info.enabled             = false;
+            cfg.u.bss_info.showSsid            = true;
+            cfg.u.bss_info.bssHotspot          = false;
+            cfg.u.bss_info.isolation           = 1;
+            cfg.u.bss_info.bssMaxSta           = BSS_MAX_NUM_STA_COMMON;
+            cfg.u.bss_info.mld_info.common_info.mld_enable  = 0;
+            cfg.u.bss_info.mld_info.common_info.mld_id      = 255;
+            cfg.u.bss_info.mld_info.common_info.mld_link_id = 255;
+            wifi_util_info_print(WIFI_DB, "%s:%d: dedicated onboarding VAP defaults applied: vap_index=%d vap_name=%s ssid=%s\n",
+                __func__, __LINE__, vap_index, vap_name, cfg.u.bss_info.ssid);
+        }
+#endif /* UWM_CTRL_WPS_SUPPORT */
     }
 
     pthread_mutex_lock(&g_wifidb->data_cache_lock);
