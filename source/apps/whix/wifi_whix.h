@@ -36,7 +36,10 @@ typedef struct {
     BOOL cli_stat_list[MAX_VAP];
     rejected_client_stat_t rejected_client_stats[MAX_VAP];
     int vap_max_client_id;
-    hash_map_t *last_stats_map; //wifi_associated_dev3_t
+    hash_map_t *last_stats_map; /* type: wifi_associated_dev3_t, key format: <Client_MAC>_<vapIndex> */
+#ifdef CONFIG_IEEE80211BE
+    hash_map_t *mlo_clients_map; /* type: wifi_mld_sta_info_t, key format: <MLD_MAC>*/
+#endif
 } whix_data_t;
 
 
