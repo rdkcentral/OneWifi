@@ -2773,6 +2773,7 @@ int webconfig_hal_single_radio_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded
              * update it now so the pre-reboot ack reflects the applied config */
             pthread_mutex_lock(&mgr->data_cache_lock);
             memcpy(&mgr_radio_data->oper, &radio_data->oper, sizeof(wifi_radio_operationParam_t));
+            memcpy(&mgr_radio_data->feature, &radio_data->feature, sizeof(wifi_radio_feature_param_t));
             pthread_mutex_unlock(&mgr->data_cache_lock);
             webconfig_send_radio_subdoc_status(ctrl, doc_type);
             ecomode_telemetry_update_and_reboot(radio_index, new_ecomode);
