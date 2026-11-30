@@ -162,6 +162,7 @@ int vap_svc_public_update(vap_svc_t *svc, unsigned int radio_index, wifi_vap_inf
     wifi_vap_info_map_t *p_tgt_vap_map, *p_tgt_created_vap_map;
     bool greylist_rfc = false;
     bool rfc_passpoint_enable = false;
+    int ret = RETURN_OK;
     wifi_radio_interworking_t *payload = NULL;
     wifi_radio_interworking_t *hal_payload = NULL;
     wifi_radio_interworking_t *hal_iw_payload = NULL;
@@ -254,6 +255,8 @@ int vap_svc_public_update(vap_svc_t *svc, unsigned int radio_index, wifi_vap_inf
         if (wifi_hal_createVAP(radio_index, p_tgt_vap_map) != RETURN_OK) {
             wifi_util_error_print(WIFI_CTRL,"%s: wifi vap create failure: radio_index:%d vap_index:%d\n",__FUNCTION__,
                                                 radio_index, map->vap_array[i].vap_index);
+            // Report the failure so the caller does not keep a payload the HAL never applied
+            ret = RETURN_ERR;
             continue;
         }
         p_tgt_vap_map->vap_array[0].u.bss_info.enabled = enabled;
@@ -304,7 +307,7 @@ int vap_svc_public_update(vap_svc_t *svc, unsigned int radio_index, wifi_vap_inf
     free(p_tgt_vap_map);
     free(p_tgt_created_vap_map);
     free(hal_iw_payload);
-    return 0;
+    return ret;
 }
 int update_xfinity_acl_entries(char* tgt_vap_name)
 {
