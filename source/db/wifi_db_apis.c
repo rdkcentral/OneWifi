@@ -100,6 +100,7 @@
 #define ONEWIFI_DB_VERSION_2G11AXENABLE_RFC_FLAG 100054
 #define ONEWIFI_DB_VERSION_2GIEEE80211AX_FLAG 100056
 #define ONEWIFI_DB_VERSION_IEEE80211BN_FLAG 100057
+#define ONEWIFI_DB_VERSION_NPCA_FLAG        100058
 
 #define IGNITE_MIN_CHUTIL_THRESHOLD  50
 #define IGNITE_MAX_CHUTIL_THRESHOLD 100
@@ -640,6 +641,9 @@ void callback_Wifi_Radio_Config(ovsdb_update_monitor_t *mon,
         if(strlen(new_rec->radar_detected) != 0) {
             strncpy(l_radio_cfg->radarDetected, new_rec->radar_detected, sizeof(l_radio_cfg->radarDetected)-1);
         }
+        l_radio_cfg->npca_enable  = new_rec->npca_enable;
+        l_radio_cfg->npca_channel = new_rec->npca_channel;
+        l_radio_cfg->npca_bitmap  = new_rec->npca_bitmap;
 #ifdef FEATURE_SUPPORT_ECOPOWERDOWN
         if (l_radio_cfg->EcoPowerDown)
         {
@@ -2238,6 +2242,9 @@ int wifidb_update_wifi_radio_config(int radio_index, wifi_radio_operationParam_t
     if(strlen(config->radarDetected) != 0) {
         strncpy(cfg.radar_detected, config->radarDetected, sizeof(cfg.radar_detected));
     }
+    cfg.npca_enable  = config->npca_enable;
+    cfg.npca_channel = config->npca_channel;
+    cfg.npca_bitmap  = config->npca_bitmap;
 #ifdef FEATURE_SUPPORT_ECOPOWERDOWN
     //Update enable status based on EcoPowerDown.
     if(cfg.eco_power_down)
@@ -2458,6 +2465,9 @@ int wifidb_get_wifi_radio_config(int radio_index, wifi_radio_operationParam_t *c
     if(strlen(cfg->radar_detected) != 0) {
         strncpy(config->radarDetected,cfg->radar_detected,sizeof(config->radarDetected)-1);
     }
+    config->npca_enable  = cfg->npca_enable;
+    config->npca_channel = cfg->npca_channel;
+    config->npca_bitmap  = cfg->npca_bitmap;
 #ifdef FEATURE_SUPPORT_ECOPOWERDOWN
     //Update enable status based on EcoPowerDown.
     if(config->EcoPowerDown)
@@ -5271,6 +5281,20 @@ static void wifidb_radio_config_upgrade(unsigned int index, wifi_radio_operation
         }
     }
 #endif /* CONFIG_IEEE80211BN */
+    if (g_wifidb->db_version < ONEWIFI_DB_VERSION_NPCA_FLAG) {
+        wifi_util_info_print(WIFI_DB,
+            "%s:%d upgrade radio=%u NPCA defaults (db_version=%d)\n",
+            __func__, __LINE__, index, g_wifidb->db_version);
+        config->npca_enable  = FALSE;
+        config->npca_channel = 0;
+        config->npca_bitmap  = 0;
+        if (wifidb_update_wifi_radio_config(index, config, rdk_config) != RETURN_OK) {
+            wifi_util_error_print(WIFI_DB,
+                "%s:%d error updating NPCA defaults for radio=%u\n",
+                __func__, __LINE__, index);
+            return;
+        }
+    }
 }
 
 int wifidb_get_default_mld_link_id(int band)
@@ -7845,6 +7869,9 @@ int wifidb_init_radio_config_default(int radio_index,wifi_radio_operationParam_t
     Fcfg.radio_index = radio_index;
     cfg->DFSTimer = DFS_DEFAULT_TIMER_IN_MIN;
     strncpy(cfg->radarDetected, " ", sizeof(cfg->radarDetected));
+    cfg->npca_enable  = FALSE;
+    cfg->npca_channel = 0;
+    cfg->npca_bitmap  = 0;
     if (is_radio_band_5G(cfg->band)) {
         Fcfg.OffChanTscanInMsec = OFFCHAN_DEFAULT_TSCAN_IN_MSEC;
         Fcfg.OffChanNscanInSec = OFFCHAN_DEFAULT_NSCAN_IN_SEC;

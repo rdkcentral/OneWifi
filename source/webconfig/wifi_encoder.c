@@ -348,6 +348,10 @@ webconfig_error_t encode_radio_object(const rdk_wifi_radio_t *radio, cJSON *radi
     //DfsTimer
     cJSON_AddNumberToObject(radio_object, "DfsTimer", radio_info->DFSTimer);
 
+    cJSON_AddNumberToObject(radio_object, "X_IPQ_COM_NPCAEnable",  radio_info->npca_enable);
+    cJSON_AddNumberToObject(radio_object, "X_IPQ_COM_NPCAChannel", radio_info->npca_channel);
+    cJSON_AddNumberToObject(radio_object, "X_IPQ_COM_NPCABitmap",  radio_info->npca_bitmap);
+
     //RadarDetected
     cJSON_AddStringToObject(radio_object, "RadarDetected", radio_info->radarDetected);
 

@@ -3364,6 +3364,13 @@ webconfig_error_t decode_radio_object(const cJSON *obj_radio, rdk_wifi_radio_t *
     decode_param_integer(obj_radio, "DfsTimer", param);
     radio_info->DFSTimer = param->valuedouble;
 
+    decode_param_integer(obj_radio, "X_IPQ_COM_NPCAEnable", param);
+    radio_info->npca_enable = (BOOL)param->valuedouble;
+    decode_param_integer(obj_radio, "X_IPQ_COM_NPCAChannel", param);
+    radio_info->npca_channel = (UINT)param->valuedouble;
+    decode_param_integer(obj_radio, "X_IPQ_COM_NPCABitmap", param);
+    radio_info->npca_bitmap = (UINT)param->valuedouble;
+
     // RadarDetected
     decode_param_string(obj_radio, "RadarDetected", param);
     strncpy(radio_info->radarDetected, param->valuestring, sizeof(radio_info->radarDetected) - 1);
