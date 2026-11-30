@@ -380,6 +380,7 @@ typedef enum {
     whix_app_event_type_assoc_dev_stats,
     whix_app_event_type_assoc_dev_diagnostics,
     whix_app_event_type_radio_diag_stats,
+    whix_app_event_type_vap_stats,
     whix_app_event_type_max
 } whix_app_event_type_t;
 
