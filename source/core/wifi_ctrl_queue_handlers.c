@@ -34,6 +34,7 @@
 #include "run_qmgr.h"
 #define NEIGHBOR_SCAN_RESULT_INTERVAL 40000 // 40 sec
 #define MAX_VAP_INDEX 24
+#define ANQP_HS2_MIN_LEN 6
 
 #define CHAN_UTIL_INTERVAL_MS 900000 // 15 mins
 #define TELEMETRY_UPDATE_INTERVAL_MS 3600000 // 1 hour
@@ -392,16 +393,30 @@ static wifi_anqp_node_t* convert_frame_data_to_anqp(int ap_index, mac_address_t 
     bool first = true;
     unsigned short *query_list_id;
     unsigned char *buff, *query_list_hs_id;
+    unsigned char *end = attrib + len;
 
     buff = attrib;
 
     while (buff < (attrib+len))
     {
+        if ((size_t)(end - buff) < sizeof(wifi_anqp_element_format_t)) {
+            wifi_util_dbg_print(WIFI_CTRL, "%s:%d: Unable to parse ANQP element\n", __func__, __LINE__);
+            break;
+        }
         anqp_info = (wifi_anqp_element_format_t *)buff;
+
+        if (anqp_info->len > (size_t)(end - buff) - sizeof(wifi_anqp_element_format_t)) {
+            wifi_util_dbg_print(WIFI_CTRL, "%s:%d: Unable to parse ANQP element\n", __func__, __LINE__);
+            break;
+        }
 
         if (anqp_info->info_id == wifi_anqp_element_name_vendor_specific)
         {
             anqp_hs_2_info = (wifi_hs_2_anqp_element_format_t *)buff;
+            if (anqp_hs_2_info->len < ANQP_HS2_MIN_LEN) {
+                wifi_util_dbg_print(WIFI_CTRL, "%s:%d: Unable to parse HS2.0 element\n", __func__, __LINE__);
+                break;
+            }
 
             if (memcmp(anqp_hs_2_info->oi, wfa_oui, sizeof(wfa_oui)) != 0)
             {
@@ -412,8 +427,10 @@ static wifi_anqp_node_t* convert_frame_data_to_anqp(int ap_index, mac_address_t 
             anqp_hs_2_queries_len = anqp_hs_2_info->len - 6;//wifi_oui(3) + Type(1) + SubType(1) + Reserved (1)
             query_list_hs_id = anqp_hs_2_info->payload;
 
-            while (anqp_hs_2_queries_len)
-            {
+            while (anqp_hs_2_queries_len > 0) {
+                if (query_list_hs_id >= end) {
+                    break;
+                }
 
                 tmp = (wifi_anqp_node_t *)malloc(sizeof(wifi_anqp_node_t));
                 memset((unsigned char *)tmp, 0, sizeof(wifi_anqp_node_t));
@@ -446,12 +463,20 @@ static wifi_anqp_node_t* convert_frame_data_to_anqp(int ap_index, mac_address_t 
         }
         else if (anqp_info->info_id == wifi_anqp_element_name_query_list)
         {
+            if (anqp_info->len % sizeof(unsigned short) != 0) {
+                wifi_util_dbg_print(WIFI_CTRL, "%s:%d: Unable to parse ANQP query list\n", __func__, __LINE__);
+                break;
+            }
             anqp_queries_len = anqp_info->len;
 
             query_list_id = (unsigned short *)anqp_info->info;
 
             while (anqp_queries_len > 0)
             {
+                if ((size_t)(end - (unsigned char *)query_list_id) < sizeof(unsigned short)) {
+                    break;
+                }
+
                 tmp = (wifi_anqp_node_t *)malloc(sizeof(wifi_anqp_node_t));
                 memset((unsigned char *)tmp, 0, sizeof(wifi_anqp_node_t));
 
@@ -480,7 +505,7 @@ static wifi_anqp_node_t* convert_frame_data_to_anqp(int ap_index, mac_address_t 
                 query_list_id++;
             }
 
-            buff = (unsigned char *)query_list_id;
+            buff += sizeof(wifi_anqp_element_format_t) + anqp_info->len;
         }
         else
         {
@@ -1467,8 +1492,10 @@ void kick_all_macs(int vap_index, int timeout, rdk_wifi_vap_info_t *rdk_vap_info
     mac_addr_str_t mac_str;
     kick_details_t *kick_details = NULL;
     bool has_successful_operations = false;
+    size_t maclist_size = 2048;
+    size_t offset = 0;
 
-    assoc_maclist = (char *)malloc(2048);
+    assoc_maclist = (char *)malloc(maclist_size);
     kick_details = (kick_details_t *)malloc(sizeof(kick_details_t));
 
     if (assoc_maclist == NULL || kick_details == NULL) {
@@ -1477,7 +1504,7 @@ void kick_all_macs(int vap_index, int timeout, rdk_wifi_vap_info_t *rdk_vap_info
         goto cleanup;
     }
 
-    memset(assoc_maclist, 0, 2048);
+    memset(assoc_maclist, 0, maclist_size);
     memset(kick_details, 0, sizeof(kick_details_t));
 
     if (rdk_vap_info->associated_devices_map == NULL) {
@@ -1492,9 +1519,15 @@ void kick_all_macs(int vap_index, int timeout, rdk_wifi_vap_info_t *rdk_vap_info
         to_mac_str(assoc_dev_data->dev_stats.cli_MACAddress, mac_str);
 
         if (handle_acl_operation(vap_index, mac_str, vap_info, rdk_vap_info, true) == RETURN_OK) {
-            strcat(assoc_maclist, mac_str);
-            strcat(assoc_maclist, ",");
-            has_successful_operations = true;
+            int written = snprintf(assoc_maclist + offset, maclist_size - offset, "%s,", mac_str);
+            if (written > 0 && (size_t)written < (maclist_size - offset)) {
+                offset += written;
+                has_successful_operations = true;
+            } else {
+                wifi_util_error_print(WIFI_CTRL, "%s:%d maclist buffer truncated for vap %d\n",
+                    __func__, __LINE__, vap_index);
+                break;
+            }
         }
 
         assoc_dev_data = hash_map_get_next(rdk_vap_info->associated_devices_map, assoc_dev_data);
@@ -3097,27 +3130,6 @@ void process_multiap_rfc(bool type)
     return;
 }
 
-void process_link_quality_rfc(int type)
-{
-    wifi_util_info_print(WIFI_CTRL, "WIFI Enter RFC Func %s: %d : int %d\n", __func__, __LINE__,
-        type);
-    wifi_rfc_dml_parameters_t *rfc_param = (wifi_rfc_dml_parameters_t *)get_ctrl_rfc_parameters();
-    if (rfc_param == NULL) {
-        wifi_util_error_print(WIFI_CTRL, "Unable to fetch CTRL RFC %s:%d\n", __func__, __LINE__);
-        return;
-    }
-    /* Write rfc_dml_parameters directly so get_ctrl_rfc_parameters() sees the new
-     * mask immediately — before the async OVSDB callback fires. */
-    wifi_rfc_dml_parameters_t *db_rfc = get_wifi_db_rfc_parameters();
-    if (db_rfc != NULL)
-        db_rfc->wei_rfc_mask = type;
-    rfc_param->wei_rfc_mask = type;
-    get_wifidb_obj()->desc.update_rfc_config_fn(0, rfc_param);
-    wifi_util_info_print(WIFI_CTRL, "%s:%d wei_rfc_mask updated to 0x%x\n", __func__, __LINE__,
-        rfc_param->wei_rfc_mask);
-    return;
-}
-
 void process_tcm_rfc(bool type)
 {
     wifi_util_dbg_print(WIFI_DB, "Enter func %s: %d : Tcm RFC: %d\n", __FUNCTION__, __LINE__,
@@ -3230,6 +3242,14 @@ static void process_wps_cancel_event(void *data)
     }
 
     INT vap_index = *(INT*)data;
+
+#ifndef EASY_MESH_NODE
+    if (!isVapPrivate(vap_index)) {
+        wifi_util_error_print(WIFI_CTRL,"%s:%d WPS not applicable for vap index %d, ignoring cancel\n",
+            __func__, __LINE__, vap_index);
+        return;
+    }
+#endif
 
     wifi_util_info_print(WIFI_CTRL,"%s:%d wps pbc cancel vap index = %d\n",
         __func__, __LINE__, vap_index);
@@ -3350,7 +3370,7 @@ void process_device_mode_command_event(int device_mode)
         global_param->device_network_mode = device_mode;
         update_wifi_global_config(global_param);
         update_wifi_vap_config(device_mode);
-        if (device_mode == rdk_dev_mode_type_ext) {
+        if (device_mode == rdk_dev_mode_type_ext || device_mode == rdk_dev_mode_type_em_node) {
             if (rfc_param->multiap_rfc) {
                 apps_mgr_multiap_event(&ctrl->apps_mgr, wifi_event_type_exec, wifi_event_exec_stop, NULL, 0);
             }
@@ -3360,7 +3380,8 @@ void process_device_mode_command_event(int device_mode)
             } else {
                 wifi_util_info_print(WIFI_CTRL, "%s:%d: mesh sta disabled\n", __func__, __LINE__);
             }
-        } else if (device_mode == rdk_dev_mode_type_gw) {
+        } else if (device_mode == rdk_dev_mode_type_gw ||
+            device_mode == rdk_dev_mode_type_em_colocated_node) {
             if (rfc_param->multiap_rfc && is_device_type_xle()) {
                 apps_mgr_multiap_event(&ctrl->apps_mgr, wifi_event_type_exec, wifi_event_exec_start, NULL, 0);
             }
@@ -4221,7 +4242,7 @@ static void process_monitor_init_command(void)
         //for each vap push the event to monitor queue
         for (vapArrayIndex = 0; vapArrayIndex < getNumberVAPsPerRadio(radio_index); vapArrayIndex++) {
             data->u.mon_stats_config.args.vap_index = wifi_mgr->radio_config[radio_index].vaps.rdk_vap_array[vapArrayIndex].vap_index;
-#if defined(_GREXT02ACTS_PRODUCT_REQ_)
+#if defined(_MERCURY_PRODUCT_REQ_)
             if (!isVapSTAMesh(data->u.mon_stats_config.args.vap_index)) {
                 wifi_util_dbg_print(WIFI_CTRL, "%s:%d pushing the event to collect client diag on vap %d\n", __func__, __LINE__, data->u.mon_stats_config.args.vap_index);    
                 push_event_to_monitor_queue(data, wifi_event_monitor_data_collection_config, &route);
@@ -4238,6 +4259,7 @@ static void process_monitor_init_command(void)
 void process_send_action_frame_command(void *data, unsigned int len)
 {
     action_frame_params_t *params;
+    size_t frame_data_len;
 
     if (data == NULL) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d NUll data Pointer\n", __func__, __LINE__);
@@ -4250,6 +4272,19 @@ void process_send_action_frame_command(void *data, unsigned int len)
     }
 
     params = (action_frame_params_t *)data;
+    frame_data_len = (size_t)len - sizeof(action_frame_params_t);
+    if (params->frame_len > frame_data_len) {
+        wifi_util_info_print(WIFI_CTRL,
+            "%s:%d Invalid frame length %u for payload size %u (total=%u, header=%u)\r\n",
+            __func__, __LINE__, params->frame_len, frame_data_len, len, sizeof(action_frame_params_t));
+        return;
+    }
+
+    unsigned int max_vaps = getNumberRadios() * MAX_NUM_VAP_PER_RADIO;
+    if (params->ap_index >= max_vaps) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d Invalid ap_index %u (max %u)\n", __func__, __LINE__, params->ap_index, max_vaps);
+            return;
+    }
 
     if (wifi_sendActionFrameExt(params->ap_index, params->dest_addr, params->frequency,
             params->wait_time_ms, params->frame_data, params->frame_len)) {
@@ -4552,10 +4587,9 @@ void handle_command_event(wifi_ctrl_t *ctrl, void *data, unsigned int len,
     case wifi_event_type_csi_analytics_rfc:
         process_csi_analytics_rfc(*(bool *)data);
         break;
-    case wifi_event_type_wei_rfc_mask:
-        process_link_quality_rfc(*(int *)data);
+    case wifi_event_type_wei_rfc_config:
+        process_wei_rfc_config_update((wei_rfc_field_update_t *)data);
         break;
-    
     case wifi_event_type_xfi_tel_enable_rfc:
         process_xfi_tel_enable_rfc(*(bool *)data);
         break;
