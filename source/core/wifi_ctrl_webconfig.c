@@ -122,6 +122,7 @@ int webconfig_fix_usb_tether_ssids(wifi_ctrl_t *ctrl)
     unsigned int count = 0;
     bool ready[3] = {false};
     bool missing = false;
+    bool invalid = false;
     int result = RETURN_OK;
 
     wifi_util_info_print(WIFI_CTRL, "USB_TETHER: reading UWM SSID table\n");
@@ -160,10 +161,18 @@ int webconfig_fix_usb_tether_ssids(wifi_ctrl_t *ctrl)
         memset(passphrase, 0, sizeof(passphrase));
     }
     for (unsigned int role = 0; role < 3; role++) {
-        if (!ready[role]) {
-            wifi_util_error_print(WIFI_CTRL, "%s: UWM SSID for role %u is unavailable\n",
+        if (ready[role]) {
+            continue;
+        }
+        /* Only Fronthaul is required; providers such as the in-repo WFA one never expose IoT. */
+        if (role == 0) {
+            wifi_util_error_print(WIFI_CTRL, "%s: UWM SSID for required role %u is unavailable\n",
                 __func__, role);
             missing = true;
+        } else {
+            wifi_util_info_print(WIFI_CTRL,
+                "%s: UWM SSID for optional role %u is unavailable; its VAPs are left unchanged\n",
+                __func__, role);
         }
     }
     data = calloc(1, sizeof(*data));
@@ -186,6 +195,15 @@ int webconfig_fix_usb_tether_ssids(wifi_ctrl_t *ctrl)
                 wifi_util_info_print(WIFI_CTRL,
                     "USB_TETHER: skipping VAP=%s index=%u role=%d\n",
                     config->vap_name, config->vap_index, role);
+                continue;
+            }
+            if (has_passphrase[role] && config->u.bss_info.security.mode != wifi_security_mode_none &&
+                (strlen(passphrases[role]) < MIN_PWD_LEN ||
+                strlen(passphrases[role]) > MAX_PWD_LEN)) {
+                wifi_util_error_print(WIFI_CTRL,
+                    "USB_TETHER: invalid passphrase length for VAP=%s; keeping existing config\n",
+                    config->vap_name);
+                invalid = true;
                 continue;
             }
             bool ssid_changed = strcmp(current->u.bss_info.ssid, names[role]) != 0;
@@ -230,6 +248,9 @@ int webconfig_fix_usb_tether_ssids(wifi_ctrl_t *ctrl)
 done:
     memset(passphrases, 0, sizeof(passphrases));
     free(data);
+    if (invalid && result == RETURN_OK) {
+        result = RETURN_ERR;
+    }
     wifi_util_info_print(WIFI_CTRL,
         "USB_TETHER: reconciliation complete missing_roles=%d result=%d\n",
         missing, missing ? RETURN_ERR : result);
