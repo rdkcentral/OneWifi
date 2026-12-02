@@ -3874,15 +3874,16 @@ webconfig_error_t translate_policy_cfg_object_from_easymesh_to_em_cfg(webconfig_
          i++) {
         int len = em_policy_cfg->traffic_separation_policy.ssids[i].ssid_len;
         memcpy(policy_cfg->traffic_separation_policy.ssids[i].ssid,
-                em_policy_cfg->traffic_separation_policy.ssids[i].ssid, len);
+            em_policy_cfg->traffic_separation_policy.ssids[i].ssid, len);
 
         policy_cfg->traffic_separation_policy.ssids[i].ssid[len] = '\0';
         policy_cfg->traffic_separation_policy.ssids[i].ssid_len = len;
-        policy_cfg->traffic_separation_policy.ssids[i].vlan_id = em_policy_cfg->traffic_separation_policy.ssids[i].vlan_id;
+        policy_cfg->traffic_separation_policy.ssids[i].vlan_id =
+            em_policy_cfg->traffic_separation_policy.ssids[i].vlan_id;
         wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d [TRAFFIC_SEP] SSID %s Len : %d VLAN %d\n", __func__, __LINE__,
-                policy_cfg->traffic_separation_policy.ssids[i].ssid,
-                policy_cfg->traffic_separation_policy.ssids[i].ssid_len,
-                policy_cfg->traffic_separation_policy.ssids[i].vlan_id);
+            policy_cfg->traffic_separation_policy.ssids[i].ssid,
+            policy_cfg->traffic_separation_policy.ssids[i].ssid_len,
+            policy_cfg->traffic_separation_policy.ssids[i].vlan_id);
     }
 
     return webconfig_error_none;
