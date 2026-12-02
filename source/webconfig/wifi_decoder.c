@@ -250,6 +250,11 @@ webconfig_error_t decode_anqp_object(const cJSON *anqp, wifi_interworking_t *int
         strcpy((char*)next_pos, anqpParam->valuestring);
         next_pos += strlen(anqpParam->valuestring);
         anqpParam = cJSON_GetObjectItem(anqpEntry,"Name");
+        if (anqpParam == NULL || (cJSON_IsString(anqpParam) == false)) {
+            wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Invalid Venue name in ANQP entry\n", __func__, __LINE__);
+            cJSON_Delete(passPointStats);
+            return webconfig_error_decode;
+        }
         if(strlen(anqpParam->valuestring) > 255){
             wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Venue name cannot be more than 255. Discarding Configuration\n", __func__, __LINE__);
 	    cJSON_Delete(passPointStats);
@@ -444,6 +449,11 @@ webconfig_error_t decode_anqp_object(const cJSON *anqp, wifi_interworking_t *int
                     authBuf->length = 1;
                     authBuf->val[0] = subParam_1->valuedouble;
                 } else {
+                    if(subParam_1->valuestring == NULL){
+                        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Invalid AuthenticationParameter Value type. Expected string value. Discarding Configuration\n", __func__, __LINE__);
+                        cJSON_Delete(passPointStats);
+                        return webconfig_error_auth_param;
+                    }
                     authStrLen = strlen(subParam_1->valuestring);
                     if((authStrLen != 2) && (authStrLen != 14)){
                         wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Invalid EAP Value Length in NAIRealmANQPElement Data. Has to be 1 to 7 bytes Long. Discarding Configuration\n", __func__, __LINE__);
@@ -1716,7 +1726,11 @@ webconfig_error_t decode_vap_common_object(const cJSON *vap, wifi_vap_info_t *va
 
     // Bridge Name
     decode_param_allow_empty_string(vap, "BridgeName", param);
-    strncpy(vap_info->bridge_name, param->valuestring, WIFI_BRIDGE_NAME_LEN - 1);
+    if (param != NULL && param->valuestring != NULL) {
+        snprintf(vap_info->bridge_name, WIFI_BRIDGE_NAME_LEN, "%s", param->valuestring);
+    } else {
+        vap_info->bridge_name[0] = '\0';
+    }
 
     //Repurposed Bridge Name
     decode_param_allow_optional_string(vap, "RepurposedBridgeName", param);
@@ -2749,7 +2763,10 @@ int validate_wifi_hw_variant(wifi_freq_bands_t radio_band, wifi_ieee80211Variant
 #ifdef CONFIG_IEEE80211BE
         MASK_BITSET(wifi_hw_mode, WIFI_80211_VARIANT_BE);
 #endif /* CONFIG_IEEE80211BE */
-        if(wifi_hw_mode != 0) {
+#ifdef CONFIG_IEEE80211BN
+        MASK_BITSET(wifi_hw_mode, WIFI_80211_VARIANT_BN);
+#endif /* CONFIG_IEEE80211BN */
+        if (wifi_hw_mode != 0) {
             wifi_util_error_print(WIFI_WEBCONFIG, "%s() %d Error wifi_hw_mode %d\n", __FUNCTION__, __LINE__, wifi_hw_mode);
             return RETURN_ERR;
         }
@@ -2765,6 +2782,9 @@ int validate_wifi_hw_variant(wifi_freq_bands_t radio_band, wifi_ieee80211Variant
 #ifdef CONFIG_IEEE80211BE
         MASK_BITSET(wifi_hw_mode, WIFI_80211_VARIANT_BE);
 #endif /* CONFIG_IEEE80211BE */
+#ifdef CONFIG_IEEE80211BN
+        MASK_BITSET(wifi_hw_mode, WIFI_80211_VARIANT_BN);
+#endif /* CONFIG_IEEE80211BN */
         if (wifi_hw_mode != 0) {
             wifi_util_error_print(WIFI_WEBCONFIG, "%s() %d Error wifi_hw_mode %d\n", __FUNCTION__, __LINE__, wifi_hw_mode);
             return RETURN_ERR;
@@ -2775,6 +2795,9 @@ int validate_wifi_hw_variant(wifi_freq_bands_t radio_band, wifi_ieee80211Variant
 #ifdef CONFIG_IEEE80211BE
         MASK_BITSET(wifi_hw_mode, WIFI_80211_VARIANT_BE);
 #endif /* CONFIG_IEEE80211BE */
+#ifdef CONFIG_IEEE80211BN
+        MASK_BITSET(wifi_hw_mode, WIFI_80211_VARIANT_BN);
+#endif /* CONFIG_IEEE80211BN */
         if (wifi_hw_mode != 0) {
             wifi_util_error_print(WIFI_WEBCONFIG, "%s() %d Error wifi_hw_mode %d\n", __FUNCTION__, __LINE__, wifi_hw_mode);
             return RETURN_ERR;
@@ -3420,9 +3443,6 @@ webconfig_error_t decode_device_info(const cJSON *device_cfg, wifi_platform_prop
     decode_param_string(device_cfg, "CMMAC", param);
     str_to_mac_bytes(param->valuestring,info->cm_mac);
 
-    decode_param_string(device_cfg, "AL1905-MAC", param);
-    str_to_mac_bytes(param->valuestring,info->al_1905_mac);
-
     return webconfig_error_none;
 }
 
@@ -3622,10 +3642,10 @@ static client_state_t get_client_state_for_assoclist(assoclist_type_t assoclist_
 static hash_map_t *get_assoc_devices_map_for_decode(rdk_wifi_vap_info_t *rdk_vap_info,
     assoclist_type_t assoclist_type)
 {
-    if (rdk_vap_info->associated_devices_map == NULL) {
-        rdk_vap_info->associated_devices_map = hash_map_create();
-    }
     if (assoclist_type == assoclist_type_full) {
+        if (rdk_vap_info->associated_devices_map == NULL) {
+            rdk_vap_info->associated_devices_map = hash_map_create();
+        }
         return rdk_vap_info->associated_devices_map;
     }
 
