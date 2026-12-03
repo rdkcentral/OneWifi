@@ -196,7 +196,7 @@ typedef struct {
 }__attribute__((packed, aligned(1))) wifi_scan_mode_mapper;
 
 typedef struct {
-    int  ap_idx;
+    int ap_idx;
     bool ignore;
 } ignore_11v_disassoc_cmd_t;
 

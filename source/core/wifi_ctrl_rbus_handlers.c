@@ -4714,7 +4714,6 @@ void register_endpoint_components(wifi_ctrl_t *ctrl)
      return;
 }
 
-
 bus_error_t set_ignore_disassoc_timer(char *name, raw_data_t *p_data, bus_user_data_t *user_data)
 {
     int ap_idx = 0;
@@ -4761,14 +4760,12 @@ bus_error_t set_ignore_disassoc_timer(char *name, raw_data_t *p_data, bus_user_d
 
     memset(&cmd, 0, sizeof(cmd));
     cmd.ap_idx = ap_idx;
-    cmd.ignore  = p_data->raw_data.b;
+    cmd.ignore = p_data->raw_data.b;
 
-    if (push_event_to_ctrl_queue(&cmd, sizeof(cmd),
-                                 wifi_event_type_command,
-                                 wifi_event_type_command_set_ignore_disassoc_timer,
-                                 NULL) != RETURN_OK) {
-        wifi_util_error_print(WIFI_CTRL, "%s:%d: failed to enqueue command for ap_idx=%d\n",
-                              __func__, __LINE__, cmd.ap_idx);
+    if (push_event_to_ctrl_queue(&cmd, sizeof(cmd), wifi_event_type_command,
+            wifi_event_type_command_set_ignore_disassoc_timer, NULL) != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: failed to enqueue command for ap_idx=%d\n", __func__, __LINE__,
+            cmd.ap_idx);
         return bus_error_out_of_resources;
     }
     return bus_error_success;
