@@ -2815,6 +2815,10 @@ int push_data_to_apply_pending_queue(webconfig_subdoc_data_t *data)
     memcpy(temp_data, data, sizeof(webconfig_subdoc_data_t));
     temp_data->u.encoded.raw = strdup(data->u.encoded.raw);
     queue_push(ctrl->vif_apply_pending_queue, temp_data);
+    if (temp_data->req_id != WEBCONFIG_REQ_ID_NONE) {
+        wifi_util_info_print(WIFI_CTRL, "%s:%d PRIV_REQ_ID queued to apply pending queue req_id:%u subdoc:%d\n",
+            __func__, __LINE__, temp_data->req_id, temp_data->type);
+    }
     apps_mgr_analytics_event(&ctrl->apps_mgr, wifi_event_type_webconfig, wifi_event_webconfig_data_to_apply_pending_queue, data);
     return RETURN_OK;
 }
@@ -2901,23 +2905,33 @@ webconfig_error_t webconfig_ctrl_apply(webconfig_subdoc_t *doc, webconfig_subdoc
             } else {
                 if (check_wifi_csa_sched_timeout_active_status(ctrl) == true) {
                     if (push_data_to_apply_pending_queue(data) != RETURN_OK) {
+                        private_cfg_sem_signal(data->req_id, false);
                         return webconfig_error_apply;
                     }
                 } else {
                     ctrl->webconfig_state |= ctrl_webconfig_state_vap_private_cfg_rsp_pending;
                     webconfig_analytic_event_data_to_hal_apply(data);
+                    wifi_util_info_print(WIFI_CTRL, "%s:%d PRIV_REQ_ID applying private subdoc req_id:%u\n",
+                        __func__, __LINE__, data->req_id);
                     ret = webconfig_hal_private_vap_apply(ctrl, &data->u.decoded);
-                    if (ret != RETURN_OK) {
+                    wifi_util_info_print(WIFI_CTRL, "%s:%d PRIV_REQ_ID private blob req_id:%u cfg status:%d\n",
+                        __func__, __LINE__, data->req_id, ret);
+                    if (ret == RETURN_OK) {
+                        private_cfg_sem_signal(data->req_id, true);
+                    } else {
                         static uint8_t max_re_apply_retry = 0;
                         if (max_re_apply_retry < MAX_VAP_RE_CFG_APPLY_RETRY) {
+                            /* The retry keeps data->req_id; its outcome completes the waiter. */
                             if (push_data_to_apply_pending_queue(data) != RETURN_OK) {
                                 wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d vap subdoc pending queue"
                                     " is failed\n", __func__, __LINE__);
+                                private_cfg_sem_signal(data->req_id, false);
                                 return webconfig_error_apply;
                             }
                             max_re_apply_retry++;
                         } else {
                             max_re_apply_retry = 0;
+                            private_cfg_sem_signal(data->req_id, false);
                         }
                         // we will improve this code later.
                         // Beause this is not sending proper error code.
