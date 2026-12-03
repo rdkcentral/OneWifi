@@ -1608,7 +1608,7 @@ acl_entry_t *get_macfilter_entry(wifi_vap_info_t *vap_info, uint32_t acl_entry_i
         count_queue = queue_count(*acl_new_entry_queue);
     }
 
-    if (acl_entry_index > (count_hash + count_queue)) {
+    if (acl_entry_index >= (count_hash + count_queue)) {
         wifi_util_error_print(WIFI_DMCLI, "%s:%d Wrong acl_entry_index\n", __func__, __LINE__);
         return NULL;
     }
