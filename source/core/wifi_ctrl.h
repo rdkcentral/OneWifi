@@ -97,7 +97,9 @@ extern "C" {
 
 #define MAX_HOTSPOT_BLOB_SET_TIMEOUT             100
 #define MAX_WEBCONFIG_HOTSPOT_BLOB_SET_TIMEOUT   120
-#define MAX_PRIVATE_BLOB_SET_TIMEOUT             100
+/* Must stay below the 90s framework deadline from webconf_timeout_handler(), with
+ * headroom, so the private blob is ACKed/NACKed before the framework times out. */
+#define MAX_PRIVATE_BLOB_SET_TIMEOUT             70
 #define MAX_VAP_RE_CFG_APPLY_RETRY     2
 
 //This is a dummy string if the value is not passed.
