@@ -124,8 +124,7 @@ int execute_vap_stats_api(wifi_mon_collector_element_t *c_elem, wifi_monitor_t *
         free(vap_stats);
         return RETURN_ERR;
     }
-    enabled = (vap_info->vap_mode == wifi_vap_mode_sta) ? vap_info->u.sta_info.enabled :
-                                                          vap_info->u.bss_info.enabled;
+    enabled = (vap_info->vap_mode == wifi_vap_mode_sta) ? vap_info->u.sta_info.enabled : vap_info->u.bss_info.enabled;
 
     /* A disabled VAP has no traffic; its counters are reported as 0 */
     if (enabled == true) {
