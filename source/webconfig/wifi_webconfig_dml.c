@@ -275,6 +275,17 @@ webconfig_error_t encode_dml_subdoc(webconfig_t *config, webconfig_subdoc_data_t
                     return webconfig_error_encode;
 
                 }
+#ifdef UWM_CTRL_WPS_SUPPORT
+            } else if (strncmp(VAP_PREFIX_ONBOARDING, vap_name, strlen(VAP_PREFIX_ONBOARDING)) == 0) {
+                // Onboarding VAPs share the private VAP object shape, encode them
+                obj = cJSON_CreateObject();
+                cJSON_AddItemToArray(obj_array, obj);
+                if (encode_private_vap_object(vap, rdk_vap, obj) != webconfig_error_none) {
+                    wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Failed to encode onboarding vap object (%s)\n", __func__, __LINE__, vap_name);
+                    cJSON_Delete(json);
+                    return webconfig_error_encode;
+                }
+#endif /* UWM_CTRL_WPS_SUPPORT */
             }
         }
     }
@@ -519,10 +530,17 @@ webconfig_error_t decode_dml_subdoc(webconfig_t *config, webconfig_subdoc_data_t
     params->hal_cap.wifi_prop.numRadios = size;
 
     /* get the vap names interested */
+#ifdef UWM_CTRL_WPS_SUPPORT
+    num_vaps = get_list_of_vap_names(wifi_prop, vap_names, MAX_NUM_RADIOS*MAX_NUM_VAP_PER_RADIO, \
+                                     9, VAP_PREFIX_PRIVATE, VAP_PREFIX_HOTSPOT_OPEN, VAP_PREFIX_HOTSPOT_SECURE, \
+                                     VAP_PREFIX_LNF_PSK, VAP_PREFIX_LNF_RADIUS, VAP_PREFIX_MESH_BACKHAUL, \
+                                     VAP_PREFIX_MESH_STA, VAP_PREFIX_IOT, VAP_PREFIX_ONBOARDING);
+#else
     num_vaps = get_list_of_vap_names(wifi_prop, vap_names, MAX_NUM_RADIOS*MAX_NUM_VAP_PER_RADIO, \
                                      8, VAP_PREFIX_PRIVATE, VAP_PREFIX_HOTSPOT_OPEN, VAP_PREFIX_HOTSPOT_SECURE, \
                                      VAP_PREFIX_LNF_PSK, VAP_PREFIX_LNF_RADIUS, VAP_PREFIX_MESH_BACKHAUL, \
                                      VAP_PREFIX_MESH_STA, VAP_PREFIX_IOT);
+#endif /* UWM_CTRL_WPS_SUPPORT */
 
     // decode VAP objects
     obj_vaps = cJSON_GetObjectItem(json, "WifiVapConfig");
@@ -651,6 +669,17 @@ webconfig_error_t decode_dml_subdoc(webconfig_t *config, webconfig_subdoc_data_t
                 wifi_util_error_print(WIFI_WEBCONFIG, "%s\n", (char *)data->u.encoded.raw);
                 return webconfig_error_decode;
             }
+#ifdef UWM_CTRL_WPS_SUPPORT
+        } else if (strncmp(name, VAP_PREFIX_ONBOARDING, strlen(VAP_PREFIX_ONBOARDING)) == 0) {
+            // Decode onboarding VAPs through the private VAP object
+            if (decode_private_vap_object(obj_vap, vap_info, rdk_vap_info, wifi_prop) != webconfig_error_none) {
+                wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: VAP object validation failed (onboarding %s)\n",
+                        __func__, __LINE__, name);
+                cJSON_Delete(json);
+                wifi_util_error_print(WIFI_WEBCONFIG, "%s\n", (char *)data->u.encoded.raw);
+                return webconfig_error_decode;
+            }
+#endif /* UWM_CTRL_WPS_SUPPORT */
         }
     }
 

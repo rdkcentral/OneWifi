@@ -114,7 +114,13 @@ webconfig_error_t encode_private_subdoc(webconfig_t *config, webconfig_subdoc_da
         for (j = 0; j < map->num_vaps; j++) {
             vap = &map->vap_array[j];
             rdk_vap = &radio->vaps.rdk_vap_array[j];
+#ifdef UWM_CTRL_WPS_SUPPORT
+            // Also encode the onboarding VAPs in the private subdoc
+            if ((is_vap_private(&params->hal_cap.wifi_prop, vap->vap_index) ||
+                is_vap_onboarding(&params->hal_cap.wifi_prop, vap->vap_index)) && (strlen(vap->vap_name) != 0)) {
+#else
             if (is_vap_private(&params->hal_cap.wifi_prop, vap->vap_index) && (strlen(vap->vap_name) != 0)) {
+#endif /* UWM_CTRL_WPS_SUPPORT */
                 obj = cJSON_CreateObject();
                 cJSON_AddItemToArray(obj_array, obj);
                 if (encode_private_vap_object(vap, rdk_vap, obj) != webconfig_error_none) {
@@ -167,7 +173,7 @@ webconfig_error_t decode_private_subdoc(webconfig_t *config, webconfig_subdoc_da
     cJSON *obj, *obj_vap;
     unsigned int i, j, size, radio_index, vap_array_index;
     unsigned int presence_count = 0;
-    unsigned int num_private_ssid;
+    unsigned int num_private_ssid = 0;
     wifi_vap_name_t vap_names[MAX_NUM_RADIOS];
     char *name;
     char *str;
@@ -213,7 +219,12 @@ webconfig_error_t decode_private_subdoc(webconfig_t *config, webconfig_subdoc_da
     }
 
     size = cJSON_GetArraySize(obj_vaps);
+#ifdef UWM_CTRL_WPS_SUPPORT
+    // Allow the onboarding VAPs on top of the per-radio private SSIDs
+    if (size < MIN_NUM_RADIOS || size > (MAX_NUM_RADIOS * MAX_NUM_VAP_PER_RADIO)) {
+#else
     if (size < MIN_NUM_RADIOS || size > MAX_NUM_RADIOS) {
+#endif /* UWM_CTRL_WPS_SUPPORT */
         wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Not correct number of vap objects: %d, expected: %d\n",
             __func__, __LINE__, size, params->hal_cap.wifi_prop.numRadios);
         cJSON_Delete(json);
@@ -221,27 +232,28 @@ webconfig_error_t decode_private_subdoc(webconfig_t *config, webconfig_subdoc_da
         return webconfig_error_invalid_subdoc;
     }
 
+    //num_private_ssid has the total number of private SSIDs. It should be used to loop over instead of size.
     presence_count = 0;
-
-    for (i = 0; i < size; i++) {
-        obj_vap = cJSON_GetArrayItem(obj_vaps, i);
-        // check presence of all vap names
-        if ((obj = cJSON_GetObjectItem(obj_vap, "VapName")) == NULL) {
-            cJSON_Delete(json);
-            wifi_util_error_print(WIFI_WEBCONFIG, "%s\n", (char *)data->u.encoded.raw);
-            return webconfig_error_invalid_subdoc;
-        }
-
-        for (j = 0; j < size; j++) {
-            if (strncmp(cJSON_GetStringValue(obj), vap_names[j], strlen(vap_names[j])) == 0) {
+    for (j = 0; j < num_private_ssid; j++) {
+        for (i = 0; i < size; i++) {
+            obj_vap = cJSON_GetArrayItem(obj_vaps, i);
+            obj = cJSON_GetObjectItem(obj_vap, "VapName");
+            if (obj == NULL || cJSON_GetStringValue(obj) == NULL) {
+                cJSON_Delete(json);
+                wifi_util_error_print(WIFI_WEBCONFIG, "%s\n", (char *)data->u.encoded.raw);
+                return webconfig_error_invalid_subdoc;
+            }
+            if (strcmp(cJSON_GetStringValue(obj), vap_names[j]) == 0) {
                 presence_count++;
+                break;
             }
         }
     }
-//    if (presence_count < MIN_NUM_RADIOS || presence_count > MAX_NUM_RADIOS) {
-    if (presence_count != num_private_ssid) {
+    if (presence_count < num_private_ssid) {
         cJSON_Delete(json);
-        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: vap object not present\n", __func__, __LINE__);
+        wifi_util_error_print(WIFI_WEBCONFIG,
+            "%s:%d: vap object not present (found %u of %u)\n",
+            __func__, __LINE__, presence_count, num_private_ssid);
         wifi_util_error_print(WIFI_WEBCONFIG, "%s\n", (char *)data->u.encoded.raw);
         return webconfig_error_invalid_subdoc;
     }
@@ -274,6 +286,16 @@ webconfig_error_t decode_private_subdoc(webconfig_t *config, webconfig_subdoc_da
                 wifi_util_error_print(WIFI_WEBCONFIG, "%s\n", (char *)data->u.encoded.raw);
                 return webconfig_error_decode;
             }
+#ifdef UWM_CTRL_WPS_SUPPORT
+        } else if (!strncmp(name, VAP_PREFIX_ONBOARDING, strlen(VAP_PREFIX_ONBOARDING))) {
+            // Decode onboarding VAPs through the private VAP object
+            memset(vap_info, 0, sizeof(wifi_vap_info_t));
+            if (decode_private_vap_object(obj_vap, vap_info, rdk_vap_info, &params->hal_cap.wifi_prop) != webconfig_error_none) {
+                wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: VAP object validation failed (onboarding %s)\n", __func__, __LINE__, name);
+                cJSON_Delete(json);
+                wifi_util_error_print(WIFI_WEBCONFIG, "%s\n", (char *)data->u.encoded.raw);
+                return webconfig_error_decode;
+            }
         }
     }
 
@@ -282,3 +304,13 @@ webconfig_error_t decode_private_subdoc(webconfig_t *config, webconfig_subdoc_da
     cJSON_Delete(json);
     return webconfig_error_none;
 }
+#else
+        }
+    }
+
+    wifi_util_info_print(WIFI_WEBCONFIG, "%s:%d: decode success\n", __func__, __LINE__);
+
+    cJSON_Delete(json);
+    return webconfig_error_none;
+}
+#endif /* UWM_CTRL_WPS_SUPPORT */

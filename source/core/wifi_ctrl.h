@@ -115,6 +115,9 @@ extern "C" {
 #define MESH_STA 0b10000
 #define MESH_BACKHAUL 0b100000
 #define LNF 0b1000000
+#ifdef UWM_CTRL_WPS_SUPPORT
+#define ONBOARDING 0b10000000
+#endif /* UWM_CTRL_WPS_SUPPORT */
 
 #define BUS_DML_CONFIG_FILE "bus_dml_config.json"
 #define BUS_WFA_DML_CONFIG_FILE "Data_Elements_JSON_Schema_v3.0.json"
@@ -364,6 +367,13 @@ typedef struct wei_rfc_update_completion {
     int status;
 } wei_rfc_update_completion_t;
 
+#ifdef UWM_CTRL_WPS_SUPPORT
+typedef struct {
+    unsigned int vap_index;
+    bool started;
+} onboarding_window_t;
+#endif /* UWM_CTRL_WPS_SUPPORT */
+
 void process_mgmt_ctrl_frame_event(frame_data_t *msg, uint32_t msg_length);
 wifi_db_t *get_wifidb_obj();
 wifi_ctrl_t *get_wifictrl_obj();
@@ -486,6 +496,11 @@ void update_mlo_rfc_enable(bool init);
 wifi_vap_info_t *get_mlo_partner_link_by_link_id(wifi_vap_info_t *vapInfo, UINT link_id);
 wifi_mld_common_info_t *get_mld_from_vap_info(wifi_vap_info_t *vap);
 void update_apmld_map(apmld_map_t *apmld_map);
+
+#ifdef UWM_EXT_WPS_SUPPORT
+//WPS STA event callback - called when WPS credentials are received for station interface
+void wps_sta_event_callback(unsigned int vap_index, unsigned int event);
+#endif
 
 #ifdef __cplusplus
 }

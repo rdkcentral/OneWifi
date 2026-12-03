@@ -320,6 +320,12 @@ webconfig_error_t encode_multivap_subdoc(webconfig_t *config, webconfig_subdoc_d
                 cJSON_Delete(json);
                 return webconfig_error_encode;
             }
+#ifdef UWM_CTRL_WPS_SUPPORT
+        } else if (is_vap_onboarding(&params->hal_cap.wifi_prop, vap->vap_index)) {
+            // Onboarding VAPs are owned by the local OneWifi side, skip them in the agent subdoc
+            wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d: skipping onboarding VAP %s idx:%d multivap encode (subdoc type %d)\n",
+                __func__, __LINE__, vap->vap_name, vap->vap_index, data->type);
+#endif /* UWM_CTRL_WPS_SUPPORT */
         } else {
             wifi_util_error_print(WIFI_WEBCONFIG,
                 "%s:%d: Unknown vap:%s unable to encode for Radio index: %d\n", __func__, __LINE__,

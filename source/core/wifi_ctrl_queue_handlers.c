@@ -62,6 +62,12 @@ typedef enum {
 
 #define SEC_MODE_STR_MAX 32
 
+#ifdef UWM_CTRL_WPS_SUPPORT
+static onboarding_window_t g_onboarding_window[MAX_NUM_RADIOS];
+
+#define WPS_ONBOARDING_WINDOW_MS (120 * 1000)
+#endif /* UWM_CTRL_WPS_SUPPORT */
+
 void update_lm_wifi_host_SSID_DM_ref(LM_wifi_host_t *host, assoc_dev_data_t *assoc_data, unsigned int vap_index);
 void update_lm_wifi_host_RSSI(LM_wifi_host_t *host, assoc_dev_data_t *assoc_data);
 void check_and_remove_mac_on_other_vaps(assoc_dev_data_t *assoc_data);
@@ -3210,11 +3216,77 @@ void process_xfi_tel_enable_rfc(bool type)
         type);
 }
 
+#ifdef UWM_CTRL_WPS_SUPPORT
+// Onboarding VAP is brought down after the WPS window, however it was enabled
+static int onboarding_window_expired(void *arg)
+{
+    onboarding_window_t *wps_onboard = (onboarding_window_t *)arg;
+    wifi_ctrl_t *ctrl = get_wifictrl_obj();
+    vap_svc_t *svc = get_svc_by_vap_index(ctrl, wps_onboard->vap_index);
+    wifi_vap_info_t *vap_info = get_wifidb_vap_parameters(wps_onboard->vap_index);
+    rdk_wifi_vap_info_t *rdk_vap_info = get_wifidb_rdk_vap_info(wps_onboard->vap_index);
+    wifi_vap_info_map_t *map;
+
+    wps_onboard->started = false;
+    if (svc == NULL || vap_info == NULL || rdk_vap_info == NULL || !vap_info->u.bss_info.enabled) {
+        return TIMER_TASK_COMPLETE;
+    }
+
+    map = (wifi_vap_info_map_t *)malloc(sizeof(wifi_vap_info_map_t));
+    if (map == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d Failed to allocate memory.\n", __func__, __LINE__);
+        return TIMER_TASK_COMPLETE;
+    }
+
+    memcpy(&map->vap_array[0], vap_info, sizeof(wifi_vap_info_t));
+    map->num_vaps = 1;
+    map->vap_array[0].u.bss_info.enabled = false;
+    map->vap_array[0].u.bss_info.wps.enable = false;
+    map->vap_array[0].u.bss_info.wpsPushButton = false;
+
+    wifi_util_info_print(WIFI_CTRL, "%s:%d WPS window over, disabling onboarding vap %d\n",
+        __func__, __LINE__, wps_onboard->vap_index);
+    svc->update_fn(svc, vap_info->radio_index, map, rdk_vap_info);
+    free(map);
+
+    return TIMER_TASK_COMPLETE;
+}
+
+static void onboarding_window_start(unsigned int vap_index)
+{
+    wifi_ctrl_t *ctrl = get_wifictrl_obj();
+    wifi_vap_info_t *vap_info = get_wifidb_vap_parameters(vap_index);
+    onboarding_window_t *wps_onboard;
+
+    if (vap_info == NULL || vap_info->radio_index >= MAX_NUM_RADIOS) {
+        return;
+    }
+
+    wps_onboard = &g_onboarding_window[vap_info->radio_index];
+    if (wps_onboard->started) {
+        return;
+    }
+
+    wps_onboard->vap_index = vap_index;
+    if (scheduler_add_timer_task(ctrl->sched, FALSE, NULL, onboarding_window_expired,
+            wps_onboard, WPS_ONBOARDING_WINDOW_MS, 1, FALSE) == RETURN_OK) {
+        wifi_util_info_print(WIFI_CTRL, "%s:%d WPS timer started for vap %d for %d ms\n",
+            __func__, __LINE__, vap_index, WPS_ONBOARDING_WINDOW_MS);
+        wps_onboard->started = true;
+    }
+}
+#endif /* UWM_CTRL_WPS_SUPPORT */
+
 void process_wps_command_event(unsigned int vap_index)
 {
 #ifdef FEATURE_SUPPORT_WPS
     wifi_util_info_print(WIFI_CTRL,"%s:%d wifi wps test vap index = %d\n",__func__, __LINE__, vap_index);
     wifi_hal_setApWpsButtonPush(vap_index);
+#ifdef UWM_CTRL_WPS_SUPPORT
+    if (is_vap_onboarding(get_wifi_hal_cap_prop(), vap_index)) {
+        onboarding_window_start(vap_index);
+    }
+#endif /* UWM_CTRL_WPS_SUPPORT */
 #endif
 }
 
@@ -4817,6 +4889,9 @@ void handle_webconfig_event(wifi_ctrl_t *ctrl, const char *raw, unsigned int len
         case webconfig_subdoc_type_private:
             num_ssid += get_list_of_private_ssid(&mgr->hal_cap.wifi_prop, MAX_NUM_RADIOS,
                 &vap_names[num_ssid]);
+#ifdef UWM_CTRL_WPS_SUPPORT
+            num_ssid += get_list_of_onboarding_ssid(&mgr->hal_cap.wifi_prop, MAX_NUM_RADIOS, &vap_names[num_ssid]);
+#endif /* UWM_CTRL_WPS_SUPPORT */
             break;
         case webconfig_subdoc_type_home:
             num_ssid += get_list_of_iot_ssid(&mgr->hal_cap.wifi_prop, MAX_NUM_RADIOS,

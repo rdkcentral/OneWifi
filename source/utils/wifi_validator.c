@@ -26,6 +26,10 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <time.h>
+#ifdef UWM_CTRL_WPS_SUPPORT
+#include <sys/random.h>
+#endif
 #include <sys/time.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
