@@ -4804,6 +4804,11 @@ void handle_webconfig_event(wifi_ctrl_t *ctrl, const char *raw, unsigned int len
         memcpy((unsigned char *)&data->u.decoded.hal_cap, (unsigned char *)&mgr->hal_cap,
             sizeof(wifi_hal_capability_t));
         data->req_id = req_id;
+        if (req_id != WEBCONFIG_REQ_ID_NONE) {
+            wifi_util_info_print(WIFI_CTRL,
+                "%s:%d PRIV_REQ_ID ctrl thread dequeued req_id:%u subtype:%s\n", __func__,
+                __LINE__, req_id, wifi_event_subtype_to_string(subtype));
+        }
 
         if (raw == NULL) {
             private_cfg_sem_signal(req_id, false);
@@ -4855,6 +4860,8 @@ void handle_webconfig_event(wifi_ctrl_t *ctrl, const char *raw, unsigned int len
 
         apps_mgr_analytics_event(&ctrl->apps_mgr, wifi_event_type_webconfig, subtype, NULL);
         if (webconfig_decode(config, data, raw) != webconfig_error_none) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d PRIV_REQ_ID decode/apply failed req_id:%u\n",
+                __func__, __LINE__, req_id);
             /* No-op if the apply path already posted this request's result. */
             private_cfg_sem_signal(req_id, false);
         }

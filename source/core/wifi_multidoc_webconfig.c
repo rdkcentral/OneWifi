@@ -1430,8 +1430,14 @@ static int push_blob_data(webconfig_subdoc_data_t *data, webconfig_subdoc_type_t
     if (subdoc_type == webconfig_subdoc_type_private) {
         req_id = private_cfg_sem_arm();
     }
+    if (req_id != WEBCONFIG_REQ_ID_NONE) {
+        wifi_util_info_print(WIFI_CTRL, "%s:%d PRIV_REQ_ID pushing blob to ctrl queue req_id:%u\n",
+            __func__, __LINE__, req_id);
+    }
     if (push_event_to_ctrl_queue_with_req_id(str, strlen(str), wifi_event_type_webconfig,
             wifi_event_webconfig_set_data_webconfig, NULL, req_id) != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d PRIV_REQ_ID ctrl queue push failed req_id:%u\n",
+            __func__, __LINE__, req_id);
         private_cfg_sem_signal(req_id, false);
     }
     if (subdoc_type == webconfig_subdoc_type_xfinity) {
