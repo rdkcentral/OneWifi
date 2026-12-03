@@ -1426,10 +1426,14 @@ static int push_blob_data(webconfig_subdoc_data_t *data, webconfig_subdoc_type_t
 
     str = data->u.encoded.raw;
     wifi_util_dbg_print(WIFI_CTRL, "%s:%d: Encoded blob:\n%s\n", __func__, __LINE__, str);
+    unsigned int req_id = WEBCONFIG_REQ_ID_NONE;
     if (subdoc_type == webconfig_subdoc_type_private) {
-        private_cfg_sem_arm();
+        req_id = private_cfg_sem_arm();
     }
-    push_event_to_ctrl_queue(str, strlen(str), wifi_event_type_webconfig, wifi_event_webconfig_set_data_webconfig, NULL);
+    if (push_event_to_ctrl_queue_with_req_id(str, strlen(str), wifi_event_type_webconfig,
+            wifi_event_webconfig_set_data_webconfig, NULL, req_id) != RETURN_OK) {
+        private_cfg_sem_signal(req_id, false);
+    }
     if (subdoc_type == webconfig_subdoc_type_xfinity) {
         bool ret_value = hotspot_cfg_sem_wait_duration(MAX_HOTSPOT_BLOB_SET_TIMEOUT);
         if (ret_value == false) {
@@ -1439,7 +1443,7 @@ static int push_blob_data(webconfig_subdoc_data_t *data, webconfig_subdoc_type_t
             return RETURN_ERR;
         }
     } else if (subdoc_type == webconfig_subdoc_type_private) {
-        bool ret_value = private_cfg_sem_wait_duration(MAX_PRIVATE_BLOB_SET_TIMEOUT);
+        bool ret_value = private_cfg_sem_wait_duration(req_id, MAX_PRIVATE_BLOB_SET_TIMEOUT);
         if (ret_value == false) {
             wifi_util_error_print(WIFI_CTRL, "%s:%d WebConfig private blob apply is failed\n",
                 __func__, __LINE__);

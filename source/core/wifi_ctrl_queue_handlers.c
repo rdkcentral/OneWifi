@@ -4775,7 +4775,7 @@ int free_webconfig_msg_payload(wifi_event_subtype_t sub_type, webconfig_subdoc_d
 }
 
 void handle_webconfig_event(wifi_ctrl_t *ctrl, const char *raw, unsigned int len,
-    wifi_event_subtype_t subtype)
+    wifi_event_subtype_t subtype, unsigned int req_id)
 {
     webconfig_t *config;
     webconfig_subdoc_data_t *data = NULL;
@@ -4803,8 +4803,10 @@ void handle_webconfig_event(wifi_ctrl_t *ctrl, const char *raw, unsigned int len
     case wifi_event_webconfig_set_data_force_apply:
         memcpy((unsigned char *)&data->u.decoded.hal_cap, (unsigned char *)&mgr->hal_cap,
             sizeof(wifi_hal_capability_t));
+        data->req_id = req_id;
 
         if (raw == NULL) {
+            private_cfg_sem_signal(req_id, false);
             free(data);
             data = NULL;
             return;
@@ -4852,7 +4854,10 @@ void handle_webconfig_event(wifi_ctrl_t *ctrl, const char *raw, unsigned int len
         }
 
         apps_mgr_analytics_event(&ctrl->apps_mgr, wifi_event_type_webconfig, subtype, NULL);
-        webconfig_decode(config, data, raw);
+        if (webconfig_decode(config, data, raw) != webconfig_error_none) {
+            /* No-op if the apply path already posted this request's result. */
+            private_cfg_sem_signal(req_id, false);
+        }
         wifi_event = (wifi_event_t *)malloc(sizeof(wifi_event_t));
         if (wifi_event != NULL) {
             memset(wifi_event, 0, sizeof(wifi_event_t));

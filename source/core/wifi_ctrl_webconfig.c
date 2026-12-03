@@ -2901,27 +2901,31 @@ webconfig_error_t webconfig_ctrl_apply(webconfig_subdoc_t *doc, webconfig_subdoc
             } else {
                 if (check_wifi_csa_sched_timeout_active_status(ctrl) == true) {
                     if (push_data_to_apply_pending_queue(data) != RETURN_OK) {
-                        private_cfg_sem_signal(false);
+                        private_cfg_sem_signal(data->req_id, false);
                         return webconfig_error_apply;
                     }
                 } else {
                     ctrl->webconfig_state |= ctrl_webconfig_state_vap_private_cfg_rsp_pending;
                     webconfig_analytic_event_data_to_hal_apply(data);
                     ret = webconfig_hal_private_vap_apply(ctrl, &data->u.decoded);
-                    private_cfg_sem_signal((ret == RETURN_OK) ? true : false);
-                    wifi_util_info_print(WIFI_CTRL, "%s:%d private blob cfg status:%d\n", __func__,
-                        __LINE__, ret);
-                    if (ret != RETURN_OK) {
+                    wifi_util_info_print(WIFI_CTRL, "%s:%d private blob req_id:%u cfg status:%d\n",
+                        __func__, __LINE__, data->req_id, ret);
+                    if (ret == RETURN_OK) {
+                        private_cfg_sem_signal(data->req_id, true);
+                    } else {
                         static uint8_t max_re_apply_retry = 0;
                         if (max_re_apply_retry < MAX_VAP_RE_CFG_APPLY_RETRY) {
+                            /* The retry keeps data->req_id; its outcome completes the waiter. */
                             if (push_data_to_apply_pending_queue(data) != RETURN_OK) {
                                 wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d vap subdoc pending queue"
                                     " is failed\n", __func__, __LINE__);
+                                private_cfg_sem_signal(data->req_id, false);
                                 return webconfig_error_apply;
                             }
                             max_re_apply_retry++;
                         } else {
                             max_re_apply_retry = 0;
+                            private_cfg_sem_signal(data->req_id, false);
                         }
                         // we will improve this code later.
                         // Beause this is not sending proper error code.

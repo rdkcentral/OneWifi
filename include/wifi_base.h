@@ -199,9 +199,12 @@ typedef enum {
     wifi_app_inst_max = wifi_app_inst_base << 23
 } wifi_app_inst_t;
 
+#define WEBCONFIG_REQ_ID_NONE 0
+
 typedef struct {
     void *msg;
     unsigned int len;
+    unsigned int req_id; /* originating request id, WEBCONFIG_REQ_ID_NONE if untracked */
 } wifi_core_data_t;
 
 typedef void *wifi_analytics_data_t;

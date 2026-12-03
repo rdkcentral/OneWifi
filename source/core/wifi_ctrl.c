@@ -349,7 +349,8 @@ void ctrl_queue_loop(wifi_ctrl_t *ctrl)
                 pthread_mutex_unlock(&ctrl->queue_lock);
                 switch (event->event_type) {
                     case wifi_event_type_webconfig:
-                        handle_webconfig_event(ctrl, event->u.core_data.msg, event->u.core_data.len, event->sub_type);
+                        handle_webconfig_event(ctrl, event->u.core_data.msg, event->u.core_data.len, event->sub_type,
+                            event->u.core_data.req_id);
                         break;
 
                     case wifi_event_type_hal_ind:
@@ -2189,7 +2190,11 @@ void resched_data_to_ctrl_queue()
             }
             str = queue_data->u.encoded.raw;
             apps_mgr_analytics_event(&l_ctrl->apps_mgr, wifi_event_type_webconfig, wifi_event_webconfig_data_resched_to_ctrl_queue, queue_data);
-            push_event_to_ctrl_queue(str, strlen(str), wifi_event_type_webconfig, wifi_event_webconfig_data_resched_to_ctrl_queue, NULL);
+            if (push_event_to_ctrl_queue_with_req_id(str, strlen(str), wifi_event_type_webconfig,
+                    wifi_event_webconfig_data_resched_to_ctrl_queue, NULL,
+                    queue_data->req_id) != RETURN_OK) {
+                private_cfg_sem_signal(queue_data->req_id, false);
+            }
 
             //Free the allocated memory
             webconfig_data_free(queue_data);
@@ -2365,38 +2370,55 @@ void private_cfg_sem_init(wifi_ctrl_t *ctrl)
     pthread_cond_init(&ctrl->private_sem_param.cond, &cond_attr);
     pthread_condattr_destroy(&cond_attr);
     pthread_mutex_init(&ctrl->private_sem_param.lock, NULL);
-    ctrl->private_sem_param.waiting = false;
+    ctrl->private_sem_param.next_req_id = 0;
+    ctrl->private_sem_param.awaited_req_id = 0;
     ctrl->private_sem_param.completed = false;
     ctrl->private_sem_param.cfg_status = false;
 }
 
-/* Must be called before the private blob is pushed to the ctrl queue so that
- * a result posted by the ctrl thread before the caller starts waiting is not lost. */
-void private_cfg_sem_arm(void)
+/* Allocates a request id and registers it as the one being awaited. Must be called
+ * before the blob is pushed to the ctrl queue so an early result is not lost.
+ * Only a signal carrying the returned id can complete the wait. */
+unsigned int private_cfg_sem_arm(void)
 {
+    unsigned int req_id;
     wifi_ctrl_t *ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
 
     pthread_mutex_lock(&ctrl->private_sem_param.lock);
-    ctrl->private_sem_param.waiting = true;
+    if (++ctrl->private_sem_param.next_req_id == WEBCONFIG_REQ_ID_NONE) {
+        ++ctrl->private_sem_param.next_req_id;
+    }
+    req_id = ctrl->private_sem_param.next_req_id;
+    ctrl->private_sem_param.awaited_req_id = req_id;
     ctrl->private_sem_param.completed = false;
     ctrl->private_sem_param.cfg_status = false;
     pthread_mutex_unlock(&ctrl->private_sem_param.lock);
+
+    return req_id;
 }
 
-void private_cfg_sem_signal(bool status)
+void private_cfg_sem_signal(unsigned int req_id, bool status)
 {
     wifi_ctrl_t *ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
 
+    if (req_id == WEBCONFIG_REQ_ID_NONE) {
+        return;
+    }
+
     pthread_mutex_lock(&ctrl->private_sem_param.lock);
-    if (ctrl->private_sem_param.waiting == true && ctrl->private_sem_param.completed == false) {
+    if (ctrl->private_sem_param.awaited_req_id == req_id &&
+        ctrl->private_sem_param.completed == false) {
         ctrl->private_sem_param.cfg_status = status;
         ctrl->private_sem_param.completed = true;
         pthread_cond_signal(&ctrl->private_sem_param.cond);
+    } else {
+        wifi_util_info_print(WIFI_CTRL, "%s:%d ignoring result for req_id:%u awaited:%u\n",
+            __func__, __LINE__, req_id, ctrl->private_sem_param.awaited_req_id);
     }
     pthread_mutex_unlock(&ctrl->private_sem_param.lock);
 }
 
-bool private_cfg_sem_wait_duration(uint32_t time_in_sec)
+bool private_cfg_sem_wait_duration(unsigned int req_id, uint32_t time_in_sec)
 {
     struct timespec ts;
     int ret = 0;
@@ -2407,21 +2429,34 @@ bool private_cfg_sem_wait_duration(uint32_t time_in_sec)
     ts.tv_sec += time_in_sec;
 
     pthread_mutex_lock(&ctrl->private_sem_param.lock);
-    while (ctrl->private_sem_param.completed == false) {
+    if (ctrl->private_sem_param.awaited_req_id != req_id) {
+        /* Superseded by a newer arm; never consume another request's result. */
+        wifi_util_error_print(WIFI_CTRL, "%s:%d req_id:%u superseded by req_id:%u\n", __func__,
+            __LINE__, req_id, ctrl->private_sem_param.awaited_req_id);
+        pthread_mutex_unlock(&ctrl->private_sem_param.lock);
+        return false;
+    }
+    while (ctrl->private_sem_param.completed == false &&
+        ctrl->private_sem_param.awaited_req_id == req_id) {
         ret = pthread_cond_timedwait(&ctrl->private_sem_param.cond,
             &ctrl->private_sem_param.lock, &ts);
         if (ret != 0) {
             break;
         }
     }
-    if (ctrl->private_sem_param.completed == true) {
+    if (ctrl->private_sem_param.awaited_req_id == req_id &&
+        ctrl->private_sem_param.completed == true) {
         status = ctrl->private_sem_param.cfg_status;
     } else {
-        wifi_util_error_print(WIFI_CTRL, "%s:%d private blob apply wait failed ret:%d timeout:%u sec\n",
-            __func__, __LINE__, ret, time_in_sec);
+        wifi_util_error_print(WIFI_CTRL,
+            "%s:%d private blob req_id:%u apply wait failed ret:%d timeout:%u sec\n", __func__,
+            __LINE__, req_id, ret, time_in_sec);
     }
-    ctrl->private_sem_param.waiting = false;
-    ctrl->private_sem_param.completed = false;
+    if (ctrl->private_sem_param.awaited_req_id == req_id) {
+        /* Late results for this id are dropped once it is no longer awaited. */
+        ctrl->private_sem_param.awaited_req_id = WEBCONFIG_REQ_ID_NONE;
+        ctrl->private_sem_param.completed = false;
+    }
     pthread_mutex_unlock(&ctrl->private_sem_param.lock);
 
     return status;

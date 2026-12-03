@@ -795,6 +795,13 @@ int push_monitor_response_event_to_ctrl_queue(const void *msg, unsigned int len,
 int push_event_to_ctrl_queue(const void *msg, unsigned int len, wifi_event_type_t type,
     wifi_event_subtype_t sub_type, wifi_event_route_t *rt)
 {
+    return push_event_to_ctrl_queue_with_req_id(msg, len, type, sub_type, rt,
+        WEBCONFIG_REQ_ID_NONE);
+}
+
+int push_event_to_ctrl_queue_with_req_id(const void *msg, unsigned int len, wifi_event_type_t type,
+    wifi_event_subtype_t sub_type, wifi_event_route_t *rt, unsigned int req_id)
+{
     wifi_ctrl_t *ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
     wifi_event_t *event;
     bool is_limit_reached;
@@ -818,6 +825,7 @@ int push_event_to_ctrl_queue(const void *msg, unsigned int len, wifi_event_type_
         /* copy msg to data */
         memcpy(event->u.core_data.msg, msg, len);
         event->u.core_data.len = len;
+        event->u.core_data.req_id = req_id;
 
     pthread_mutex_lock(&ctrl->queue_lock);
     is_limit_reached = queue_count(ctrl->queue) >= CTRL_QUEUE_SIZE_MAX;
