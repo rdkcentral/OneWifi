@@ -1556,6 +1556,24 @@ INSTMSMT_PH2 -->
                             <syntax>int</syntax>
                             <writable>true</writable>
                         </parameter>
+                        <parameter>
+                            <name>X_IPQ_COM_NPCAEnable</name>
+                            <type>boolean</type>
+                            <syntax>bool</syntax>
+                            <writable>true</writable>
+                        </parameter>
+                        <parameter>
+                            <name>X_IPQ_COM_NPCAChannel</name>
+                            <type>unsignedInt</type>
+                            <syntax>uint32</syntax>
+                            <writable>true</writable>
+                        </parameter>
+                        <parameter>
+                            <name>X_IPQ_COM_NPCABitmap</name>
+                            <type>unsignedInt</type>
+                            <syntax>uint32</syntax>
+                            <writable>true</writable>
+                        </parameter>
                     </parameters>
                     <objects>
                         <object>
