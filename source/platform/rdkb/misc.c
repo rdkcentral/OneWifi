@@ -61,10 +61,18 @@ int rdkb_wifi_getRadioTrafficStats2(int radioIndex, wifi_radioTrafficStats2_t *o
 #pragma weak wifi_getSSIDTrafficStats2
 int rdkb_wifi_getSSIDTrafficStats2(int ssidIndex, wifi_ssidTrafficStats2_t *output_struct)
 {
-    if (wifi_getSSIDTrafficStats2 == NULL) {
+    INT (*hal_get_ssid_stats)(INT, wifi_ssidTrafficStats2_t *) = wifi_getSSIDTrafficStats2;
+
+    if (output_struct == NULL) {
         return RETURN_ERR;
     }
-    return (wifi_getSSIDTrafficStats2(ssidIndex, output_struct));
+
+    /* Without HAL support the counters are reported as 0, as on the other platforms */
+    if (hal_get_ssid_stats == NULL) {
+        memset(output_struct, 0, sizeof(*output_struct));
+        return RETURN_OK;
+    }
+    return hal_get_ssid_stats(ssidIndex, output_struct);
 }
 
 int rdkb_WiFi_InitGasConfig()

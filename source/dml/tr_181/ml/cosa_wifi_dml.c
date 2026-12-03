@@ -6539,14 +6539,12 @@ Stats4_GetParamUlongValue
     }
 
     if (wifi_util_is_vap_index_valid(get_wifi_hal_cap_prop(), (int)pcfg->vap_index) == FALSE) {
-        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d Invalid vap_index %d\n", __FUNCTION__, __LINE__,
-            pcfg->vap_index);
+        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d Invalid vap_index %d\n", __FUNCTION__, __LINE__, pcfg->vap_index);
         return FALSE;
     }
     getVAPArrayIndexFromVAPIndex(pcfg->vap_index, &vap_array_index);
     if (vap_array_index >= MAX_VAP) {
-        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d Invalid vap_array_index %u\n", __FUNCTION__,
-            __LINE__, vap_array_index);
+        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d Invalid vap_array_index %u\n", __FUNCTION__, __LINE__, vap_array_index);
         return FALSE;
     }
 
@@ -6681,7 +6679,6 @@ Stats4_GetParamUlongValue
         *puLong = ssid_stats.ssid_AggregatedPacketCount;
         return TRUE;
     }
-
 	/* CcspTraceWarning(("Unsupported parameter '%s'\n", ParamName)); */
     return FALSE;
 }

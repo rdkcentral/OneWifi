@@ -52,7 +52,6 @@
 #define TELEMETRY_UPDATE_INTERVAL_MS 3600000 // 1 hour
 #define CAPTURE_VAP_STATUS_INTERVAL_MS 5*60*1000 // 5 minutes
 #define RADIO_DIAG_STATS_INTERVAL_MS 30000 // 30 seconds
-#define VAP_STATS_INTERVAL_MS 30000 // 30 seconds
 #define WIFI_CHANUTIL_PROVIDER_DELAY_SEC 5 // 5 seconds
 #define MAC_FMT "%02x:%02x:%02x:%02x:%02x:%02x"
 #define MAC_ARG(arg) \
@@ -1856,10 +1855,6 @@ int handle_whix_provider_response(wifi_app_t *app, wifi_event_t *event)
     case whix_app_event_type_radio_diag_stats:
         ret = radio_diag_stats_response(app, provider_response);
         break;
-    case whix_app_event_type_vap_stats:
-        /* The collector already updated the monitor cache read by Device.WiFi.SSID.{i}.Stats. */
-        ret = RETURN_OK;
-        break;
     default:
         wifi_util_error_print(WIFI_APPS, "%s:%d Data type %d is not supported.\n", __func__,
             __LINE__, provider_response->args.app_info);
@@ -2018,34 +2013,6 @@ static void config_radio_diag_stats(wifi_monitor_data_t *data)
     }
 }
 
-/* Keeps the monitor cache read by Device.WiFi.SSID.{i}.Stats. up to date */
-static void config_vap_stats(wifi_monitor_data_t *data)
-{
-    unsigned int radio_index;
-    unsigned int vap_array_index;
-    wifi_mgr_t *wifi_mgr = get_wifimgr_obj();
-    wifi_event_route_t route;
-    wifi_util_dbg_print(WIFI_APPS, "Entering %s\n", __func__);
-    whix_route(&route);
-    whix_common_config_to_monitor_queue(data, false);
-
-    data->u.mon_stats_config.data_type = mon_stats_type_vap_stats;
-    data->u.mon_stats_config.args.app_info = whix_app_event_type_vap_stats;
-    data->u.mon_stats_config.interval_ms = VAP_STATS_INTERVAL_MS;
-    data->u.mon_stats_config.task_priority = FALSE;
-    data->u.mon_stats_config.start_immediately = FALSE;
-
-    for (radio_index = 0; radio_index < getNumberRadios(); radio_index++) {
-        for (vap_array_index = 0; vap_array_index < getNumberVAPsPerRadio(radio_index);
-             vap_array_index++) {
-            data->u.mon_stats_config.args.vap_index =
-                wifi_mgr->radio_config[radio_index].vaps.rdk_vap_array[vap_array_index].vap_index;
-            data->u.mon_stats_config.args.radio_index = radio_index;
-            push_event_to_monitor_queue(data, wifi_event_monitor_data_collection_config, &route);
-        }
-    }
-}
-
 static void update_rejected_client_stats(wifi_app_t *app, void *data)
 {
     assoc_dev_data_t *assoc_data = (assoc_dev_data_t *)data;
@@ -2179,10 +2146,6 @@ static int push_whix_config_event_to_monitor_queue(wifi_mon_stats_request_state_
     memset(data, 0, sizeof(wifi_monitor_data_t));
     data->u.mon_stats_config.req_state = state;
     config_radio_diag_stats(data);
-
-    memset(data, 0, sizeof(wifi_monitor_data_t));
-    data->u.mon_stats_config.req_state = state;
-    config_vap_stats(data);
 
     if (NULL != data) {
         free(data);
