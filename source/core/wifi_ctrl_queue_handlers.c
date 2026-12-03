@@ -4210,6 +4210,45 @@ static void process_eth_bh_status_command(bool eth_bh_status)
 
 
 #define ASSOCIATED_DEVICE_DIAG_INTERVAL_MS 5000 // 5 seconds
+#define VAP_TRAFFIC_STATS_INTERVAL_MS 30000 // 30 seconds
+
+/* Keeps the monitor cache read by Device.WiFi.SSID.{i}.Stats. up to date, independently of the
+ * optional apps */
+static void start_vap_traffic_stats_collection(void)
+{
+    wifi_mgr_t *wifi_mgr = get_wifimgr_obj();
+    unsigned int radio_index;
+    unsigned int vap_array_index;
+    wifi_event_route_t route;
+    wifi_monitor_data_t *data;
+
+    data = (wifi_monitor_data_t *)calloc(1, sizeof(wifi_monitor_data_t));
+    if (data == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d data allocation failed. Could not start VAP stats\n", __func__,
+            __LINE__);
+        return;
+    }
+    data->u.mon_stats_config.req_state = mon_stats_request_state_start;
+    data->u.mon_stats_config.inst = wifi_app_inst_core;
+    data->u.mon_stats_config.interval_ms = VAP_TRAFFIC_STATS_INTERVAL_MS;
+    data->u.mon_stats_config.data_type = mon_stats_type_vap_stats;
+    data->u.mon_stats_config.args.app_info = 0;
+    data->u.mon_stats_config.start_immediately = false;
+
+    memset(&route, 0, sizeof(wifi_event_route_t));
+    route.dst = wifi_sub_component_mon;
+    route.u.inst_bit_map = 0;
+
+    for (radio_index = 0; radio_index < getNumberRadios(); radio_index++) {
+        for (vap_array_index = 0; vap_array_index < getNumberVAPsPerRadio(radio_index); vap_array_index++) {
+            data->u.mon_stats_config.args.radio_index = radio_index;
+            data->u.mon_stats_config.args.vap_index =
+                wifi_mgr->radio_config[radio_index].vaps.rdk_vap_array[vap_array_index].vap_index;
+            push_event_to_monitor_queue(data, wifi_event_monitor_data_collection_config, &route);
+        }
+    }
+    free(data);
+}
 
 static void process_monitor_init_command(void)
 {
@@ -4577,6 +4616,7 @@ void handle_command_event(wifi_ctrl_t *ctrl, void *data, unsigned int len,
         break;
     case wifi_event_type_notify_monitor_done:
         process_monitor_init_command();
+        start_vap_traffic_stats_collection();
         break;
     case wifi_event_type_send_action_frame:
         process_send_action_frame_command(data, len);

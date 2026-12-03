@@ -57,6 +57,24 @@ int rdkb_wifi_getRadioTrafficStats2(int radioIndex, wifi_radioTrafficStats2_t *o
     return (wifi_getRadioTrafficStats2(radioIndex, output_struct));
 }
 
+/* Weak, so OneWifi still links with a HAL that does not provide SSID traffic stats */
+#pragma weak wifi_getSSIDTrafficStats2
+int rdkb_wifi_getSSIDTrafficStats2(int ssidIndex, wifi_ssidTrafficStats2_t *output_struct)
+{
+    INT (*hal_get_ssid_stats)(INT, wifi_ssidTrafficStats2_t *) = wifi_getSSIDTrafficStats2;
+
+    if (output_struct == NULL) {
+        return RETURN_ERR;
+    }
+
+    /* Without HAL support the counters are reported as 0, as on the other platforms */
+    if (hal_get_ssid_stats == NULL) {
+        memset(output_struct, 0, sizeof(*output_struct));
+        return RETURN_OK;
+    }
+    return hal_get_ssid_stats(ssidIndex, output_struct);
+}
+
 int rdkb_WiFi_InitGasConfig()
 {
     return (WiFi_InitGasConfig());
@@ -126,6 +144,7 @@ void wifi_misc_init(wifi_misc_t *misc)
    misc->desc.wifi_enableCSIEngine_fn = rdkb_wifi_enableCSIEngine;
    misc->desc.initparodusTask_fn = rdkb_initparodusTask;
    misc->desc.wifi_getRadioTrafficStats2_fn = rdkb_wifi_getRadioTrafficStats2;
+   misc->desc.wifi_getSSIDTrafficStats2_fn = rdkb_wifi_getSSIDTrafficStats2;
    misc->desc.WiFi_InitGasConfig_fn = rdkb_WiFi_InitGasConfig;
    misc->desc.daemonize_fn = rdkb_daemonize;
    misc->desc.sendWebpaMsg_fn = rdkb_sendWebpaMsg;
