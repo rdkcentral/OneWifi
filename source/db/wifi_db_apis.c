@@ -52,7 +52,9 @@
 #include "wifi_util.h"
 #include "wifi_mgr.h"
 #include "wifi_dml.h"
+#include "wifi_events.h"
 #include "wifi_monitor.h"
+#include "run_qmgr.h"
 
 #define MAX_BUF_SIZE 128
 #define ONEWIFI_DB_VERSION_EXISTS_FLAG 100017
@@ -87,7 +89,7 @@
 #define ONEWIFI_DB_VERSION_STATS_FLAG 100037
 #define ONEWIFI_DB_VERSION_MEMWRAPTOOL_FLAG 100040
 #define DEFAULT_WHIX_CHUTILITY_LOGINTERVAL 900
-#define DEFAULT_WHIX_LOGINTERVAL 3600
+#define DEFAULT_WHIX_LOGINTERVAL 900
 
 #define ONEWIFI_DB_VERSION_WPA3_T_DISABLE_FLAG 100042
 #define ONEWIFI_DB_VERSION_UPDATE_MLD_FLAG 100043
@@ -95,6 +97,11 @@
 #define ONEWIFI_DB_VERSION_IGNITE_FLAG 100045
 #define ONEWIFI_DB_VERSION_ENCR_GCMP_FLAG 100048
 #define ONEWIFI_DB_VERSION_ENCR_NEW_FLAG 100049
+#define ONEWIFI_DB_VERSION_MLD_LINK_ID_FLAG 100051
+#define ONEWIFI_DB_VERSION_HOSTAP_MGMT_FRAME_CTRL_NEW_FLAG 100052
+#define ONEWIFI_DB_VERSION_TCM_PER_VAP_FLAG 100053
+#define ONEWIFI_DB_VERSION_2G11AXENABLE_RFC_FLAG 100054
+#define ONEWIFI_DB_VERSION_2GIEEE80211AX_FLAG 100056
 
 #define IGNITE_MIN_CHUTIL_THRESHOLD  50
 #define IGNITE_MAX_CHUTIL_THRESHOLD 100
@@ -116,6 +123,7 @@ ovsdb_table_t table_Wifi_Postassoc_Control_Config;
 ovsdb_table_t table_Wifi_Connection_Control_Config;
 ovsdb_table_t table_Wifi_Rfc_Config;
 ovsdb_table_t table_Wifi_Ignite_Config;
+ovsdb_table_t table_Wifi_Wei_Rfc_Config;
 
 static char *ApMFPConfig         = "eRT.com.cisco.spvtg.ccsp.tr181pa.Device.WiFi.AccessPoint.%d.Security.MFPConfig";
 static char *CTSProtection      = "eRT.com.cisco.spvtg.ccsp.tr181pa.Device.WiFi.Radio.%d.CTSProtection";
@@ -247,7 +255,6 @@ void callback_Wifi_Rfc_Config(ovsdb_update_monitor_t *mon, struct schema_Wifi_Rf
     } else if ((mon->mon_type == OVSDB_UPDATE_NEW) || (mon->mon_type == OVSDB_UPDATE_MODIFY)) {
 
         wifi_util_dbg_print(WIFI_DB, "%s:%d:RFC Config New/Modify \n", __func__, __LINE__);
-            wifi_util_dbg_print(WIFI_DB,"%s:%d:%d _Wifi_Rfc_Config table\n", __func__, __LINE__,new_rec->link_quality_rfc);
         pthread_mutex_lock(&g_wifidb->data_cache_lock);
         strcpy(rfc_param->rfc_id, new_rec->rfc_id);
         rfc_param->wifipasspoint_rfc = new_rec->wifipasspoint_rfc;
@@ -270,19 +277,25 @@ void callback_Wifi_Rfc_Config(ovsdb_update_monitor_t *mon, struct schema_Wifi_Rf
         rfc_param->wifi_offchannelscan_sm_rfc = new_rec->wifi_offchannelscan_sm_rfc;
         rfc_param->hotspot_secure_6g_last_enabled = new_rec->hotspot_secure_6g_last_enabled;
         rfc_param->tcm_enabled_rfc = new_rec->tcm_enabled_rfc;
+        rfc_param->tcm_open_2g_rfc = new_rec->tcm_open_2g_rfc;
+        rfc_param->tcm_open_5g_rfc = new_rec->tcm_open_5g_rfc;
+        rfc_param->tcm_open_6g_rfc = new_rec->tcm_open_6g_rfc;
+        rfc_param->tcm_secure_2g_rfc = new_rec->tcm_secure_2g_rfc;
+        rfc_param->tcm_secure_5g_rfc = new_rec->tcm_secure_5g_rfc;
+        rfc_param->tcm_secure_6g_rfc = new_rec->tcm_secure_6g_rfc;
         rfc_param->wpa3_compatibility_enable = new_rec->wpa3_compatibility_enable;
-        rfc_param->link_quality_rfc = new_rec->link_quality_rfc;
         rfc_param->xfi_tel_enable_rfc = new_rec->xfi_tel_enable_rfc;
+        rfc_param->multiap_rfc = new_rec->multiap_rfc;
 
         wifi_util_dbg_print(WIFI_DB,
             "%s:%d wifipasspoint_rfc=%d wifiinterworking_rfc=%d radiusgreylist_rfc=%d "
             "dfsatbootup_rfc=%d dfs_rfc=%d wpa3_rfc=%d twoG80211axEnable_rfc=%d "
-            "hotspot_open_2g_last_enabled=%dhotspot_open_5g_last_enabled=%d "
+            "hotspot_open_2g_last_enabled=%d hotspot_open_5g_last_enabled=%d "
             "hotspot_open_6g_last_enabled=%d hotspot_secure_2g_last_enabled=%d "
             "hotspot_secure_5g_last_enabled=%d hotspot_secure_6g_last_enabled=%d "
             "wifi_offchannelscan_app_rfc=%d offchannelscan=%d rfc_id=%s "
             "MemwrapTool=%d levl_enabled_rfc=%d tcm_enabled_rfc=%d wpa3_compatibility_enable=%d "
-            "link_quality_rfc=%d xfi_tel_enable_rfc=%d\r\n",
+            "xfi_tel_enable_rfc=%d multiap_rfc=%d\r\n",
             __func__, __LINE__, rfc_param->wifipasspoint_rfc, rfc_param->wifiinterworking_rfc,
             rfc_param->radiusgreylist_rfc, rfc_param->dfsatbootup_rfc, rfc_param->dfs_rfc,
             rfc_param->wpa3_rfc, rfc_param->twoG80211axEnable_rfc,
@@ -291,8 +304,150 @@ void callback_Wifi_Rfc_Config(ovsdb_update_monitor_t *mon, struct schema_Wifi_Rf
             rfc_param->hotspot_secure_5g_last_enabled, rfc_param->hotspot_secure_6g_last_enabled,
             rfc_param->wifi_offchannelscan_app_rfc, rfc_param->wifi_offchannelscan_sm_rfc,
             rfc_param->rfc_id, rfc_param->memwraptool_app_rfc, rfc_param->levl_enabled_rfc,
-            rfc_param->tcm_enabled_rfc, rfc_param->wpa3_compatibility_enable, rfc_param->link_quality_rfc, rfc_param->xfi_tel_enable_rfc);
+            rfc_param->tcm_enabled_rfc, rfc_param->wpa3_compatibility_enable,
+            rfc_param->xfi_tel_enable_rfc, rfc_param->multiap_rfc);
         pthread_mutex_unlock(&g_wifidb->data_cache_lock);
+    }
+}
+
+/************************************************************************************
+ ************************************************************************************
+  Function    : wei_rfc_schema_to_dml / wei_rfc_dml_to_schema
+  Description : Field-mapping helpers between wei_rfc_dml_parameters_t and
+                struct schema_Wifi_Wei_Rfc_Config, shared by the get/update/
+                monitor-callback paths so the column list is defined once.
+ *************************************************************************************
+**************************************************************************************/
+static void wei_rfc_schema_to_dml(const struct schema_Wifi_Wei_Rfc_Config *cfg, wei_rfc_dml_parameters_t *dml)
+{
+    dml->wei_enable = cfg->wei_enable;
+    dml->lq_meas_params_mask = (uint32_t)cfg->lq_meas_params_mask;
+    dml->lq_meas_duration = (uint32_t)cfg->lq_meas_duration;
+    dml->radio_2g_max_snr = (uint32_t)cfg->radio_2g_max_snr;
+    dml->radio_5g_max_snr = (uint32_t)cfg->radio_5g_max_snr;
+    dml->radio_6g_max_snr = (uint32_t)cfg->radio_6g_max_snr;
+    dml->radio_2g_max_phy = (uint32_t)cfg->radio_2g_max_phy;
+    dml->radio_5g_max_phy = (uint32_t)cfg->radio_5g_max_phy;
+    dml->radio_6g_max_phy = (uint32_t)cfg->radio_6g_max_phy;
+
+    dml->sc.home_enable = cfg->sc_home_enable;
+    dml->sc.home_threshold = (uint32_t)cfg->sc_home_threshold;
+    dml->sc.home_detail_enable = cfg->sc_home_detail_enable;
+    dml->sc.client_enable = cfg->sc_client_enable;
+    dml->sc.client_threshold = (uint32_t)cfg->sc_client_threshold;
+    dml->sc.client_detail_enable = cfg->sc_client_detail_enable;
+    snprintf(dml->sc.client_whitelist, sizeof(dml->sc.client_whitelist), "%s", cfg->sc_client_whitelist);
+
+    dml->gc.home_enable = cfg->gc_home_enable;
+    dml->gc.home_threshold = (uint32_t)cfg->gc_home_threshold;
+    dml->gc.home_detail_enable = cfg->gc_home_detail_enable;
+    dml->gc.client_enable = cfg->gc_client_enable;
+    dml->gc.client_threshold = (uint32_t)cfg->gc_client_threshold;
+    dml->gc.client_detail_enable = cfg->gc_client_detail_enable;
+    snprintf(dml->gc.client_whitelist, sizeof(dml->gc.client_whitelist), "%s", cfg->gc_client_whitelist);
+
+    dml->lq.home_enable = cfg->lq_home_enable;
+    dml->lq.home_threshold = (uint32_t)cfg->lq_home_threshold;
+    dml->lq.home_detail_enable = cfg->lq_home_detail_enable;
+    dml->lq.client_enable = cfg->lq_client_enable;
+    dml->lq.client_threshold = (uint32_t)cfg->lq_client_threshold;
+    dml->lq.client_detail_enable = cfg->lq_client_detail_enable;
+    snprintf(dml->lq.client_whitelist, sizeof(dml->lq.client_whitelist), "%s", cfg->lq_client_whitelist);
+
+    dml->wei_diagnostic_enable = cfg->diagnostic_enable;
+}
+
+static void wei_rfc_dml_to_schema(const wei_rfc_dml_parameters_t *dml, struct schema_Wifi_Wei_Rfc_Config *cfg)
+{
+    cfg->wei_enable = dml->wei_enable;
+    cfg->lq_meas_params_mask = (int)dml->lq_meas_params_mask;
+    cfg->lq_meas_duration = (int)dml->lq_meas_duration;
+    cfg->radio_2g_max_snr = (int)dml->radio_2g_max_snr;
+    cfg->radio_5g_max_snr = (int)dml->radio_5g_max_snr;
+    cfg->radio_6g_max_snr = (int)dml->radio_6g_max_snr;
+    cfg->radio_2g_max_phy = (int)dml->radio_2g_max_phy;
+    cfg->radio_5g_max_phy = (int)dml->radio_5g_max_phy;
+    cfg->radio_6g_max_phy = (int)dml->radio_6g_max_phy;
+
+    cfg->sc_home_enable = dml->sc.home_enable;
+    cfg->sc_home_threshold = (int)dml->sc.home_threshold;
+    cfg->sc_home_detail_enable = dml->sc.home_detail_enable;
+    cfg->sc_client_enable = dml->sc.client_enable;
+    cfg->sc_client_threshold = (int)dml->sc.client_threshold;
+    cfg->sc_client_detail_enable = dml->sc.client_detail_enable;
+    snprintf(cfg->sc_client_whitelist, sizeof(cfg->sc_client_whitelist), "%s", dml->sc.client_whitelist);
+
+    cfg->gc_home_enable = dml->gc.home_enable;
+    cfg->gc_home_threshold = (int)dml->gc.home_threshold;
+    cfg->gc_home_detail_enable = dml->gc.home_detail_enable;
+    cfg->gc_client_enable = dml->gc.client_enable;
+    cfg->gc_client_threshold = (int)dml->gc.client_threshold;
+    cfg->gc_client_detail_enable = dml->gc.client_detail_enable;
+    snprintf(cfg->gc_client_whitelist, sizeof(cfg->gc_client_whitelist), "%s", dml->gc.client_whitelist);
+
+    cfg->lq_home_enable = dml->lq.home_enable;
+    cfg->lq_home_threshold = (int)dml->lq.home_threshold;
+    cfg->lq_home_detail_enable = dml->lq.home_detail_enable;
+    cfg->lq_client_enable = dml->lq.client_enable;
+    cfg->lq_client_threshold = (int)dml->lq.client_threshold;
+    cfg->lq_client_detail_enable = dml->lq.client_detail_enable;
+    snprintf(cfg->lq_client_whitelist, sizeof(cfg->lq_client_whitelist), "%s", dml->lq.client_whitelist);
+
+    cfg->diagnostic_enable = dml->wei_diagnostic_enable;
+}
+
+/************************************************************************************
+ ************************************************************************************
+  Function    : callback_Wifi_Wei_Rfc_Config
+  Parameter   : mon     - Type of modification
+                old_rec - schema_Wifi_Wei_Rfc_Config holds value before modification
+                new_rec - schema_Wifi_Wei_Rfc_Config holds value after modification
+  Description : Callback invoked when Wifi_Wei_Rfc_Config is modified in wifidb;
+                refreshes the DB-mirror cache and drives mask recompute/notify.
+ *************************************************************************************
+**************************************************************************************/
+void callback_Wifi_Wei_Rfc_Config(ovsdb_update_monitor_t *mon, struct schema_Wifi_Wei_Rfc_Config *old_rec,
+    struct schema_Wifi_Wei_Rfc_Config *new_rec)
+{
+    wifi_mgr_t *g_wifidb = get_wifimgr_obj();
+    wei_rfc_dml_parameters_t *rfc_param = get_wifi_db_wei_rfc_parameters();
+
+    if (dbwritten == false) {
+        wifi_util_info_print(WIFI_DB, "%s:%d: Db is not initialised yet\n", __func__, __LINE__);
+        return;
+    }
+
+    if (mon->mon_type == OVSDB_UPDATE_DEL) {
+        wifi_util_dbg_print(WIFI_DB, "%s:%d:Delete\n", __func__, __LINE__);
+        return;
+    }
+    if ((mon->mon_type != OVSDB_UPDATE_NEW) && (mon->mon_type != OVSDB_UPDATE_MODIFY)) {
+        return;
+    }
+
+    pthread_mutex_lock(&g_wifidb->data_cache_lock);
+    wei_rfc_schema_to_dml(new_rec, rfc_param);
+    snprintf(rfc_param->wei_rfc_id, sizeof(rfc_param->wei_rfc_id), "%s", new_rec->wei_rfc_id);
+    pthread_mutex_unlock(&g_wifidb->data_cache_lock);
+
+    wifi_util_dbg_print(WIFI_DB,
+        "%s:%d WEI RFC Config New/Modify wei_enable=%d lq_dur=%u "
+        "sc(h_en=%d c_en=%d) gc(h_en=%d c_en=%d) lq(h_en=%d c_en=%d) diag_en=%d\r\n",
+        __func__, __LINE__, rfc_param->wei_enable, rfc_param->lq_meas_duration,
+        rfc_param->sc.home_enable, rfc_param->sc.client_enable,
+        rfc_param->gc.home_enable, rfc_param->gc.client_enable,
+        rfc_param->lq.home_enable, rfc_param->lq.client_enable,
+        rfc_param->wei_diagnostic_enable);
+
+    /* Marshal onto the ctrl thread (this callback runs on the wifidb event-loop
+     * thread); field_id=-1 means "already applied to the DB-mirror cache above,
+     * just recompute the derived mask and notify subscribers". */
+    {
+        wei_rfc_field_update_t upd;
+        memset(&upd, 0, sizeof(upd));
+        upd.field_id = -1;
+        push_event_to_ctrl_queue(&upd, sizeof(upd), wifi_event_type_command,
+            wifi_event_type_wei_rfc_config, NULL);
     }
 }
 
@@ -1097,7 +1252,6 @@ void callback_Wifi_VAP_Config(ovsdb_update_monitor_t *mon,
             l_bss_param_cfg->mld_info.common_info.mld_enable = new_rec->mld_enable;
             l_bss_param_cfg->mld_info.common_info.mld_id = new_rec->mld_id;
             l_bss_param_cfg->mld_info.common_info.mld_link_id = new_rec->mld_link_id;
-            l_bss_param_cfg->mld_info.common_info.mld_apply = new_rec->mld_apply;
             if (strlen(new_rec->anqp_parameters) != 0) {
                 strncpy((char *)l_bss_param_cfg->interworking.anqp.anqpParameters,new_rec->anqp_parameters,(sizeof(l_bss_param_cfg->interworking.anqp.anqpParameters)-1));
             }
@@ -1916,7 +2070,7 @@ int wifidb_get_rfc_config(UINT rfc_id, wifi_rfc_dml_parameters_t *rfc_info)
     struct schema_Wifi_Rfc_Config  *pcfg;
     json_t *where;
     int count; 
-    char index[4] = {0};
+    char index[12] = {0};
     wifi_db_t *g_wifidb;
     g_wifidb = (wifi_db_t*) get_wifidb_obj();
 
@@ -1949,9 +2103,15 @@ int wifidb_get_rfc_config(UINT rfc_id, wifi_rfc_dml_parameters_t *rfc_info)
     rfc_info->wifi_offchannelscan_app_rfc = pcfg->wifi_offchannelscan_app_rfc;
     rfc_info->wifi_offchannelscan_sm_rfc = pcfg->wifi_offchannelscan_sm_rfc;
     rfc_info->tcm_enabled_rfc = pcfg->tcm_enabled_rfc;
+    rfc_info->tcm_open_2g_rfc = pcfg->tcm_open_2g_rfc;
+    rfc_info->tcm_open_5g_rfc = pcfg->tcm_open_5g_rfc;
+    rfc_info->tcm_open_6g_rfc = pcfg->tcm_open_6g_rfc;
+    rfc_info->tcm_secure_2g_rfc = pcfg->tcm_secure_2g_rfc;
+    rfc_info->tcm_secure_5g_rfc = pcfg->tcm_secure_5g_rfc;
+    rfc_info->tcm_secure_6g_rfc = pcfg->tcm_secure_6g_rfc;
     rfc_info->wpa3_compatibility_enable = pcfg->wpa3_compatibility_enable;
-    rfc_info->link_quality_rfc = pcfg->link_quality_rfc;
     rfc_info->xfi_tel_enable_rfc = pcfg->xfi_tel_enable_rfc;
+    rfc_info->multiap_rfc = pcfg->multiap_rfc;
     free(pcfg);
     return 0;
 }
@@ -2213,6 +2373,31 @@ int wifidb_get_wifi_radio_config(int radio_index, wifi_radio_operationParam_t *c
     if ((cfg->hw_mode != 0) && (validate_wifi_hw_variant(cfg->freq_band, cfg->hw_mode) == RETURN_OK)) {
         config->variant = cfg->hw_mode;
     }
+    if (config->band == WIFI_FREQUENCY_6_BAND) {
+        if (is_bandwidth_and_hw_variant_compatible(config->variant, config->channelWidth) != true) {
+            wifi_util_info_print(WIFI_DB,
+                "%s:%d 6G hw_mode/channel_width mismatch (variant=%d bw=%d), normalizing\n",
+                __func__, __LINE__, config->variant, config->channelWidth);
+
+#ifdef CONFIG_IEEE80211BE 
+            if (config->variant & WIFI_80211_VARIANT_BE) {
+                config->channelWidth = WIFI_CHANNELBANDWIDTH_320MHZ;
+            } else
+#endif /* CONFIG_IEEE80211BE */
+                if (config->variant & WIFI_80211_VARIANT_AX) {
+                    config->channelWidth = WIFI_CHANNELBANDWIDTH_160MHZ;
+                } else { 
+#ifdef CONFIG_IEEE80211BE
+                    config->variant = WIFI_80211_VARIANT_BE;
+                    config->channelWidth = WIFI_CHANNELBANDWIDTH_320MHZ;
+#else
+                    config->variant = WIFI_80211_VARIANT_AX; 
+                    config->channelWidth = WIFI_CHANNELBANDWIDTH_160MHZ;
+#endif /* CONFIG_IEEE80211BE */
+                }
+        }
+    }
+	
     config->csa_beacon_count = cfg->csa_beacon_count;
     if (cfg->country != 0) {
         config->countryCode = cfg->country;
@@ -2876,7 +3061,6 @@ int wifidb_update_wifi_vap_info(char *vap_name, wifi_vap_info_t *config,
         cfg.mld_enable = config->u.bss_info.mld_info.common_info.mld_enable;
         cfg.mld_id = config->u.bss_info.mld_info.common_info.mld_id;
         cfg.mld_link_id = config->u.bss_info.mld_info.common_info.mld_link_id;
-        cfg.mld_apply = config->u.bss_info.mld_info.common_info.mld_apply;
 
         wifi_util_dbg_print(WIFI_DB,
             "%s:%d: VAP Config update data cfg.radio_name=%s cfg.vap_name=%s cfg.ssid=%s "
@@ -2890,7 +3074,7 @@ int wifidb_update_wifi_vap_info(char *vap_name, wifi_vap_info_t *config,
             "cfg.wps_enabled=%d cfg.beacon_rate_ctl=%s cfg.mfp_config=%s "
             "network_initiated_greylist=%d exists=%d hostap_mgt_frame_ctrl=%d mbo_enabled=%d "
             "interop_ctrl:%d inum_sta:%d "
-            "mld_enable=%d mld_id=%d mld_link_id=%d mld_apply=%d\n",
+            "mld_enable=%d mld_id=%d mld_link_id=%d\n",
             __func__, __LINE__, cfg.radio_name, cfg.vap_name, cfg.ssid, cfg.enabled,
             cfg.ssid_advertisement_enabled, cfg.isolation_enabled, cfg.mgmt_power_control,
             cfg.bss_max_sta, cfg.bss_transition_activated, cfg.nbr_report_activated,
@@ -2901,7 +3085,7 @@ int wifidb_update_wifi_vap_info(char *vap_name, wifi_vap_info_t *config,
             cfg.wps_enabled, cfg.beacon_rate_ctl, cfg.mfp_config, cfg.network_initiated_greylist,
             cfg.exists, cfg.hostap_mgt_frame_ctrl, cfg.mbo_enabled,
             cfg.interop_ctrl, cfg.inum_sta,
-            cfg.mld_enable, cfg.mld_id, cfg.mld_link_id, cfg.mld_apply);
+            cfg.mld_enable, cfg.mld_id, cfg.mld_link_id);
     }
     if(onewifi_ovsdb_table_upsert_with_parent(g_wifidb->wifidb_sock_path,&table_Wifi_VAP_Config,&cfg,false,filter_vap,SCHEMA_TABLE(Wifi_Radio_Config),(onewifi_ovsdb_where_simple(SCHEMA_COLUMN(Wifi_Radio_Config,radio_name),radio_name)),SCHEMA_COLUMN(Wifi_Radio_Config,vap_configs)) == false)
     {
@@ -3486,6 +3670,7 @@ int wifidb_get_wifi_ignite_config(ignite_config_t *ignite_cfg)
     ignite_cfg->max_chanutil_threshold = (float)pcfg->max_chanutil_threshold;
     ignite_cfg->SNR_threshold          = (float)pcfg->snr_threshold;
     ignite_cfg->SNR_difference         = (float)pcfg->snr_difference;
+    free(pcfg);
     return 0;
 }
 
@@ -4790,24 +4975,21 @@ void wifidb_init_rfc_config_default(wifi_rfc_dml_parameters_t *config)
     wifi_mgr_t *g_wifidb;
     g_wifidb = get_wifimgr_obj();
 
-    rfc_config.wifipasspoint_rfc = false;
-    rfc_config.wifiinterworking_rfc = false;
+    rfc_config.wifipasspoint_rfc = true;
+    rfc_config.wifiinterworking_rfc = true;
     rfc_config.radiusgreylist_rfc = false;
     rfc_config.dfsatbootup_rfc = false;
     rfc_config.dfs_rfc = false;
     rfc_config.levl_enabled_rfc = false;
     rfc_config.memwraptool_app_rfc = true;
 #if defined(_XB8_PRODUCT_REQ_) || defined(_SR213_PRODUCT_REQ_) || defined(_XER5_PRODUCT_REQ_) || \
-    defined (_SCER11BEL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_)
+    defined (_SCER11BEL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_) || defined(_XER2_PRODUCT_REQ_)
     rfc_config.wpa3_rfc = true;
 #else
     rfc_config.wpa3_rfc = false;
 #endif
-#if defined(ALWAYS_ENABLE_AX_2G) || defined(NEWPLATFORM_PORT)
+
     rfc_config.twoG80211axEnable_rfc = true;
-#else
-    rfc_config.twoG80211axEnable_rfc = false;
-#endif
     rfc_config.hotspot_open_2g_last_enabled = false;
     rfc_config.hotspot_open_5g_last_enabled = false;
     rfc_config.hotspot_open_6g_last_enabled = false;
@@ -4817,9 +4999,16 @@ void wifidb_init_rfc_config_default(wifi_rfc_dml_parameters_t *config)
     rfc_config.wifi_offchannelscan_app_rfc = false;
     rfc_config.wifi_offchannelscan_sm_rfc = false;
     rfc_config.tcm_enabled_rfc = false;
+    rfc_config.tcm_open_2g_rfc = false;
+    rfc_config.tcm_open_5g_rfc = false;
+    rfc_config.tcm_open_6g_rfc = false;
+    rfc_config.tcm_secure_2g_rfc = false;
+    rfc_config.tcm_secure_5g_rfc = false;
+    rfc_config.tcm_secure_6g_rfc = false;
     rfc_config.wpa3_compatibility_enable = false;
-    rfc_config.link_quality_rfc = false;
     rfc_config.xfi_tel_enable_rfc = false;
+    rfc_config.multiap_rfc = false;
+    rfc_config.wei_rfc_mask = 0;
     pthread_mutex_lock(&g_wifidb->data_cache_lock);
     memcpy(config,&rfc_config,sizeof(wifi_rfc_dml_parameters_t));
     pthread_mutex_unlock(&g_wifidb->data_cache_lock);
@@ -4861,15 +5050,14 @@ static void wifidb_global_config_upgrade()
     char strValue[256] = {0};
     wifi_mgr_t *g_wifidb = get_wifimgr_obj();
     wifi_ccsp_desc_t *p_ccsp_desc = &get_wificcsp_obj()->desc;
+    wifi_rfc_dml_parameters_t *rfc_param = get_wifi_db_rfc_parameters();
 
     if (g_wifidb->db_version == 0) {
         return;
     }
-    if (g_wifidb->db_version < ONEWIFI_DB_VERSION_LOGINTERVAL_FLAG) {
-        wifi_util_dbg_print(WIFI_DB, "%s:%d upgrade global config, old db version %d \n", __func__, __LINE__, g_wifidb->db_version);
 
         memset(strValue, 0, sizeof(strValue));
-        str = (char *) p_ccsp_desc->psm_get_value_fn(WhixLoginterval, strValue);
+        str = (char *) p_ccsp_desc->psm_get_value_fn(WhixLoginterval, strValue, sizeof(strValue));
         if (str != NULL) {
             g_wifidb->global_config.global_parameters.whix_log_interval = atoi(str);
             wifi_util_dbg_print(WIFI_DB,"whix_log_interval is %d and str is %s \n", g_wifidb->global_config.global_parameters.whix_log_interval, str);
@@ -4877,14 +5065,13 @@ static void wifidb_global_config_upgrade()
             g_wifidb->global_config.global_parameters.whix_log_interval = DEFAULT_WHIX_LOGINTERVAL;
             wifi_util_error_print(WIFI_DB, ":%s:%d str value for whix_log_interval is null \r\n",
                 __func__, __LINE__);
-        }
     }
 
     if (g_wifidb->db_version < ONEWIFI_DB_VERSION_CHUTILITY_LOGINTERVAL_FLAG) {
         wifi_util_dbg_print(WIFI_DB, "%s:%d upgrade global config, old db version %d \n", __func__, __LINE__, g_wifidb->db_version);
 
         memset(strValue, 0, sizeof(strValue));
-        str = (char *) p_ccsp_desc->psm_get_value_fn(WhixChUtilityLoginterval, strValue);
+        str = (char *) p_ccsp_desc->psm_get_value_fn(WhixChUtilityLoginterval, strValue, sizeof(strValue));
         if (str != NULL) {
             g_wifidb->global_config.global_parameters.whix_chutility_loginterval = atoi(str);
             wifi_util_dbg_print(WIFI_DB,"%s:%d whix_chutility_loginterval is %d and str is %s \n", __func__, __LINE__, g_wifidb->global_config.global_parameters.whix_chutility_loginterval, str);
@@ -4935,6 +5122,17 @@ static void wifidb_global_config_upgrade()
         g_wifidb->global_config.global_parameters.memwraptool.heapwalk_interval =
             DEFAULT_HEAPWALK_INTERVAL;
         g_wifidb->global_config.global_parameters.memwraptool.enable = true;
+    }
+
+    if (g_wifidb->db_version < ONEWIFI_DB_VERSION_TCM_PER_VAP_FLAG) {
+        wifi_util_dbg_print(WIFI_DB, "%s:%d upgrade tcm config, old db version %d \n", __func__,
+            __LINE__, g_wifidb->db_version);
+        rfc_param->tcm_open_2g_rfc = true;
+        rfc_param->tcm_open_5g_rfc = true;
+        rfc_param->tcm_open_6g_rfc = true;
+        rfc_param->tcm_secure_2g_rfc = true;
+        rfc_param->tcm_secure_5g_rfc = true;
+        rfc_param->tcm_secure_6g_rfc = true;
     }
 }
 
@@ -5008,7 +5206,33 @@ static void wifidb_radio_config_upgrade(unsigned int index, wifi_radio_operation
         }
     }
 #endif /* CONFIG_IEEE80211BE */
+    if (g_wifidb->db_version < ONEWIFI_DB_VERSION_2GIEEE80211AX_FLAG) {
+        wifi_rfc_dml_parameters_t *rfc_param = get_wifi_db_rfc_parameters();
+        if ((config->band == WIFI_FREQUENCY_2_4_BAND) && (rfc_param && rfc_param->twoG80211axEnable_rfc)) {
+            config->variant |= WIFI_80211_VARIANT_AX;
+            if(wifidb_update_wifi_radio_config(index, config, rdk_config) != RETURN_OK) {
+                wifi_util_error_print(WIFI_DB,"%s:%d error in updating radio config\n", __func__,__LINE__);
+                return;
+            }
+        }
+    }
 }
+
+int wifidb_get_default_mld_link_id(int band)
+{
+#if defined(CONFIG_IEEE80211BE) && defined(_XB10_PRODUCT_REQ_)
+    switch (band) {
+    case WIFI_FREQUENCY_2_4_BAND: return 2;
+    case WIFI_FREQUENCY_5_BAND:   return 1;
+    case WIFI_FREQUENCY_6_BAND:   return 0;
+    default:                      return UNDEFINED_MLD_LINK_ID;
+    }
+#else
+    (void)band;
+    return UNDEFINED_MLD_LINK_ID;
+#endif /* CONFIG_IEEE80211BE && _XB10_PRODUCT_REQ_ */
+}
+
 
 /************************************************************************************
  ************************************************************************************
@@ -5092,10 +5316,25 @@ static void wifidb_vap_config_upgrade(wifi_vap_info_map_t *config, rdk_wifi_vap_
             }
         }
 
+#if defined(_SR213_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || \
+    defined(_SCXF11BFL_PRODUCT_REQ_) || defined(_XB7_PRODUCT_REQ_) || defined(_XB8_PRODUCT_REQ_) || \
+    defined(_XB10_PRODUCT_REQ_) || defined(_SCER11BEL_PRODUCT_REQ_) || defined(_CBR2_PRODUCT_REQ_)
+        if (g_wifidb->db_version < ONEWIFI_DB_VERSION_HOSTAP_MGMT_FRAME_CTRL_NEW_FLAG) {
+            if (!isVapSTAMesh(config->vap_array[i].vap_index)) {
+                config->vap_array[i].u.bss_info.hostap_mgt_frame_ctrl = true;
+                wifi_util_info_print(WIFI_DB,
+                    "%s:%d Update hostap_mgt_frame_ctrl:%d for vap_index:%d \n", __func__, __LINE__,
+                    config->vap_array[i].u.bss_info.hostap_mgt_frame_ctrl,
+                    config->vap_array[i].vap_index);
+                is_vap_info_upgrade_needed = true;
+            }
+        }
+#endif // defined(_SR213_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) ||
+       // defined(_SCXF11BFL_PRODUCT_REQ_) || defined(_XB7_PRODUCT_REQ_) || defined(_XB8_PRODUCT_REQ_) ||
+       // defined(_XB10_PRODUCT_REQ_) || defined(_SCER11BEL_PRODUCT_REQ_) || defined(_CBR2_PRODUCT_REQ_)
         if (g_wifidb->db_version < ONEWIFI_DB_VERSION_HOSTAP_MGMT_FRAME_CTRL_FLAG) {
 #if defined(_XB7_PRODUCT_REQ_) || defined(_XB8_PRODUCT_REQ_) || defined(_XB10_PRODUCT_REQ_) || \
-    defined(_SCER11BEL_PRODUCT_REQ_) || defined(_CBR2_PRODUCT_REQ_) ||                         \
-    defined(_SR213_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_)
+    defined(_SCER11BEL_PRODUCT_REQ_) || defined(_CBR2_PRODUCT_REQ_) || defined(_XER2_PRODUCT_REQ_)
             if (!isVapSTAMesh(config->vap_array[i].vap_index)) {
                 config->vap_array[i].u.bss_info.hostap_mgt_frame_ctrl = true;
                 wifi_util_info_print(WIFI_DB,
@@ -5105,8 +5344,7 @@ static void wifidb_vap_config_upgrade(wifi_vap_info_map_t *config, rdk_wifi_vap_
                 is_vap_info_upgrade_needed = true;
             }
 #endif // defined(_XB7_PRODUCT_REQ_) || defined(_XB8_PRODUCT_REQ_) || defined(_XB10_PRODUCT_REQ_) ||
-       // defined(_SCER11BEL_PRODUCT_REQ_) || defined(_CBR2_PRODUCT_REQ_) ||
-       // defined(_SR213_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_)
+       // defined(_SCER11BEL_PRODUCT_REQ_) || defined(_CBR2_PRODUCT_REQ_) || defined(_XER2_PRODUCT_REQ_)
         }
 
         if (g_wifidb->db_version < ONEWIFI_DB_VERSION_STATS_FLAG) {
@@ -5160,7 +5398,6 @@ static void wifidb_vap_config_upgrade(wifi_vap_info_map_t *config, rdk_wifi_vap_
 
 #endif
                 config->vap_array[i].u.bss_info.mld_info.common_info.mld_link_id = 255;
-                config->vap_array[i].u.bss_info.mld_info.common_info.mld_apply = 1;
                 is_vap_info_upgrade_needed = true;
             }
         }
@@ -5216,6 +5453,29 @@ static void wifidb_vap_config_upgrade(wifi_vap_info_map_t *config, rdk_wifi_vap_
                     __func__, __LINE__, config->vap_array[i].vap_name);
             }
         }
+#ifdef _XB10_PRODUCT_REQ_
+        if (g_wifidb->db_version < ONEWIFI_DB_VERSION_MLD_LINK_ID_FLAG) {
+            wifi_util_info_print(WIFI_DB, "%s:%d upgrade vap's MLO configuration, db version %d\n",
+                __func__, __LINE__, g_wifidb->db_version);
+            if (!isVapSTAMesh(config->vap_array[i].vap_index)) {
+                int band = 0;
+                if (convert_radio_index_to_freq_band(&g_wifidb->hal_cap.wifi_prop,
+                        config->vap_array[i].radio_index, &band) != RETURN_OK) {
+                    wifi_util_error_print(WIFI_DB,
+                        "%s:%d radio index %d, failed to get band\n",
+                        __func__, __LINE__, config->vap_array[i].radio_index);
+                } else {
+                    config->vap_array[i].u.bss_info.mld_info.common_info.mld_link_id =
+                        wifidb_get_default_mld_link_id(band);
+                    is_vap_info_upgrade_needed = true;
+                    wifi_util_info_print(WIFI_DB,
+                        "%s:%d vap %s mld_link_id set to %d for band %d\n", __func__, __LINE__,
+                        config->vap_array[i].vap_name,
+                        config->vap_array[i].u.bss_info.mld_info.common_info.mld_link_id, band);
+                }
+            }
+        }
+#endif /* _XB10_PRODUCT_REQ_ */
 #endif /* CONFIG_IEEE80211BE */
         if (is_vap_info_upgrade_needed) {
             int ret = wifidb_update_wifi_vap_info(config->vap_array[i].vap_name,
@@ -6242,7 +6502,7 @@ int wifidb_update_rfc_config(UINT rfc_id, wifi_rfc_dml_parameters_t *rfc_param)
     bool update = false;
     int count;
     int ret;
-    char index[4] = {0};
+    char index[12] = {0};
     wifi_db_t *g_wifidb;
     g_wifidb = (wifi_db_t*) get_wifidb_obj();
 
@@ -6250,7 +6510,6 @@ int wifidb_update_rfc_config(UINT rfc_id, wifi_rfc_dml_parameters_t *rfc_param)
         wifi_util_error_print(WIFI_DB, "%s:%d: rfc_param is NULL\n", __func__, __LINE__);
         return -1;
     }
-    wifi_util_error_print(WIFI_DB, "%s:%d:rfc_param->link_quality_rfc =%d\n", __func__, __LINE__,rfc_param->link_quality_rfc);
 
     sprintf(index,"%d",rfc_id);
     where = onewifi_ovsdb_tran_cond(OCLM_STR, "rfc_id", OFUNC_EQ, index);
@@ -6279,9 +6538,15 @@ int wifidb_update_rfc_config(UINT rfc_id, wifi_rfc_dml_parameters_t *rfc_param)
     cfg.wifi_offchannelscan_app_rfc = rfc_param->wifi_offchannelscan_app_rfc;
     cfg.wifi_offchannelscan_sm_rfc = rfc_param->wifi_offchannelscan_sm_rfc;
     cfg.tcm_enabled_rfc = rfc_param->tcm_enabled_rfc;
+    cfg.tcm_open_2g_rfc = rfc_param->tcm_open_2g_rfc;
+    cfg.tcm_open_5g_rfc = rfc_param->tcm_open_5g_rfc;
+    cfg.tcm_open_6g_rfc = rfc_param->tcm_open_6g_rfc;
+    cfg.tcm_secure_2g_rfc = rfc_param->tcm_secure_2g_rfc;
+    cfg.tcm_secure_5g_rfc = rfc_param->tcm_secure_5g_rfc;
+    cfg.tcm_secure_6g_rfc = rfc_param->tcm_secure_6g_rfc;
     cfg.wpa3_compatibility_enable = rfc_param->wpa3_compatibility_enable;
-    cfg.link_quality_rfc = rfc_param->link_quality_rfc;
     cfg.xfi_tel_enable_rfc = rfc_param->xfi_tel_enable_rfc;
+    cfg.multiap_rfc = rfc_param->multiap_rfc;
     if (update == true) {
         where = onewifi_ovsdb_tran_cond(OCLM_STR, "rfc_id", OFUNC_EQ, index); 
         ret = onewifi_ovsdb_table_update_where(g_wifidb->wifidb_sock_path, &table_Wifi_Rfc_Config, where, &cfg);
@@ -6293,6 +6558,7 @@ int wifidb_update_rfc_config(UINT rfc_id, wifi_rfc_dml_parameters_t *rfc_param)
             wifi_util_dbg_print(WIFI_DB,"%s:%d: nothing to update table_Wifi_Rfc_Config table\n", __func__, __LINE__);
         } else {
             wifidb_print("%s:%d Updated WIFI DB. Wifi Rfc Config table updated successful. \n",__func__, __LINE__);
+            wifi_util_dbg_print(WIFI_DB,"%s:%d: _Wifi_Rfc_Config table\n", __func__, __LINE__);
         }
     } else {
         strcpy(cfg.rfc_id,index);
@@ -6307,6 +6573,144 @@ int wifidb_update_rfc_config(UINT rfc_id, wifi_rfc_dml_parameters_t *rfc_param)
         }
     }
     return 0;
+}
+
+static bool wifidb_overide_rfc_config(wifi_rfc_dml_parameters_t *rfc_param)
+{
+    wifi_mgr_t *g_wifidb = get_wifimgr_obj();
+    bool modified = false;
+
+    if (g_wifidb->db_version < ONEWIFI_DB_VERSION_2G11AXENABLE_RFC_FLAG) {
+        wifi_util_info_print(WIFI_DB, "%s:%d Overriding twoG80211axEnable_rfc=true\n", __func__, __LINE__);
+        rfc_param->twoG80211axEnable_rfc = true;
+        modified = true;
+    }
+
+    return modified;
+}
+
+/************************************************************************************
+ ************************************************************************************
+  Function    : wifidb_get_wei_rfc_config
+  Parameter   : rfc_info - populated with the single row from Wifi_Wei_Rfc_Config
+  Description : Get WEI RFC config from wifidb (WiFi DB is the source of truth)
+ *************************************************************************************
+**************************************************************************************/
+int wifidb_get_wei_rfc_config(wei_rfc_dml_parameters_t *rfc_info)
+{
+    struct schema_Wifi_Wei_Rfc_Config *pcfg;
+    json_t *where;
+    int count;
+    wifi_db_t *g_wifidb = (wifi_db_t*) get_wifidb_obj();
+
+    if (rfc_info == NULL) {
+        wifi_util_error_print(WIFI_DB, "%s:%d: rfc_info is NULL\n", __func__, __LINE__);
+        return -1;
+    }
+
+    where = onewifi_ovsdb_tran_cond(OCLM_STR, "wei_rfc_id", OFUNC_EQ, WEI_RFC_ID_DEFAULT);
+    pcfg = onewifi_ovsdb_table_select_where(g_wifidb->wifidb_sock_path, &table_Wifi_Wei_Rfc_Config, where, &count);
+    if (pcfg == NULL || count <= 0) {
+        wifidb_print("%s:%d Table table_Wifi_Wei_Rfc_Config not found entry count=%d\n", __func__, __LINE__, count);
+        if (pcfg) {
+            free(pcfg);
+        }
+        return -1;
+    }
+
+    wei_rfc_schema_to_dml(pcfg, rfc_info);
+    snprintf(rfc_info->wei_rfc_id, sizeof(rfc_info->wei_rfc_id), "%s", pcfg->wei_rfc_id);
+    free(pcfg);
+    return 0;
+}
+
+/************************************************************************************
+ ************************************************************************************
+  Function    : wifidb_update_wei_rfc_config
+  Parameter   : rfc_param - WEI RFC config to persist to wifidb
+  Description : Update (or insert, if absent) the single Wifi_Wei_Rfc_Config row.
+                dmcli/RFC-manager Set handlers call this so WiFi DB is updated
+                before any bus notification is sent to WEI.
+ *************************************************************************************
+**************************************************************************************/
+int wifidb_update_wei_rfc_config(wei_rfc_dml_parameters_t *rfc_param)
+{
+    struct schema_Wifi_Wei_Rfc_Config cfg, *pcfg;
+    json_t *where;
+    bool update = false;
+    int count, ret;
+    wifi_db_t *g_wifidb = (wifi_db_t*) get_wifidb_obj();
+
+    if (rfc_param == NULL) {
+        wifi_util_error_print(WIFI_DB, "%s:%d: rfc_param is NULL\n", __func__, __LINE__);
+        return -1;
+    }
+
+    memset(&cfg, 0, sizeof(cfg));
+    where = onewifi_ovsdb_tran_cond(OCLM_STR, "wei_rfc_id", OFUNC_EQ, WEI_RFC_ID_DEFAULT);
+    pcfg = onewifi_ovsdb_table_select_where(g_wifidb->wifidb_sock_path, &table_Wifi_Wei_Rfc_Config, where, &count);
+    if ((count != 0) && (pcfg != NULL)) {
+        memcpy(&cfg, pcfg, sizeof(struct schema_Wifi_Wei_Rfc_Config));
+        update = true;
+        free(pcfg);
+    }
+
+    wei_rfc_dml_to_schema(rfc_param, &cfg);
+
+    if (update) {
+        where = onewifi_ovsdb_tran_cond(OCLM_STR, "wei_rfc_id", OFUNC_EQ, WEI_RFC_ID_DEFAULT);
+        ret = onewifi_ovsdb_table_update_where(g_wifidb->wifidb_sock_path, &table_Wifi_Wei_Rfc_Config, where, &cfg);
+        if (ret == -1) {
+            wifidb_print("%s:%d WIFI DB update error !!!. Failed to update Wifi_Wei_Rfc_Config table\n", __func__, __LINE__);
+            return -1;
+        }
+    } else {
+        strncpy(cfg.wei_rfc_id, WEI_RFC_ID_DEFAULT, sizeof(cfg.wei_rfc_id) - 1);
+        if (onewifi_ovsdb_table_upsert_simple(g_wifidb->wifidb_sock_path, &table_Wifi_Wei_Rfc_Config,
+                                  SCHEMA_COLUMN(Wifi_Wei_Rfc_Config, wei_rfc_id),
+                                  cfg.wei_rfc_id, &cfg, NULL) == false) {
+            wifidb_print("%s:%d WIFI DB update error !!!. Failed to insert in table_Wifi_Wei_Rfc_Config\n", __func__, __LINE__);
+            return -1;
+        }
+    }
+
+    /* Write-through: keep the DB-mirror cache authoritative immediately
+     * rather than waiting for the async OVSDB monitor callback to land. */
+    snprintf(rfc_param->wei_rfc_id, sizeof(rfc_param->wei_rfc_id), "%s", WEI_RFC_ID_DEFAULT);
+    wifi_mgr_t *mgr = get_wifimgr_obj();
+    pthread_mutex_lock(&mgr->data_cache_lock);
+    memcpy(get_wifi_db_wei_rfc_parameters(), rfc_param, sizeof(*rfc_param));
+    pthread_mutex_unlock(&mgr->data_cache_lock);
+
+    wifidb_print("%s:%d Updated WIFI DB. Wifi_Wei_Rfc_Config table updated successfully\n", __func__, __LINE__);
+    return 0;
+}
+
+/************************************************************************************
+ ************************************************************************************
+  Function    : wifidb_init_wei_rfc_config_default
+  Parameter   : config - populated with factory-default WEI RFC values
+  Description : used on first boot / after a factory reset when the row is absent.
+ *************************************************************************************
+**************************************************************************************/
+void wifidb_init_wei_rfc_config_default(wei_rfc_dml_parameters_t *config)
+{
+    wei_rfc_dml_parameters_t defaults;
+
+    memset(&defaults, 0, sizeof(defaults));
+    snprintf(defaults.wei_rfc_id, sizeof(defaults.wei_rfc_id), "%s", WEI_RFC_ID_DEFAULT);
+    defaults.lq_meas_duration = WEI_RFC_LQ_DURATION_DEFAULT;
+    //defaults.lq_meas_params_mask = LINKQ_AGGREGATE; /* aggregate metric only, by default */
+    defaults.lq_meas_params_mask = LINKQ_VALID_MASK; // With LINKQ_AGGREGATE, lq home score is 0.
+    defaults.radio_2g_max_snr = WEI_RFC_RADIO_2G_MAX_SNR_DEFAULT;
+    defaults.radio_5g_max_snr = WEI_RFC_RADIO_5G_MAX_SNR_DEFAULT;
+    defaults.radio_6g_max_snr = WEI_RFC_RADIO_6G_MAX_SNR_DEFAULT;
+    defaults.radio_2g_max_phy = WEI_RFC_RADIO_2G_MAX_PHY_DEFAULT;
+    defaults.radio_5g_max_phy = WEI_RFC_RADIO_5G_MAX_PHY_DEFAULT;
+    defaults.radio_6g_max_phy = WEI_RFC_RADIO_6G_MAX_PHY_DEFAULT;
+    defaults.wei_diagnostic_enable = true;
+
+    memcpy(config, &defaults, sizeof(defaults));
 }
 
 /************************************************************************************
@@ -6325,7 +6729,7 @@ int wifidb_update_gas_config(UINT advertisement_id, wifi_GASConfiguration_t *gas
     bool update = false;
     int count;
     int ret;
-    char index[4] = {0};
+    char index[12] = {0};
     wifi_db_t *g_wifidb;
     g_wifidb = (wifi_db_t*) get_wifidb_obj();
 
@@ -6383,7 +6787,7 @@ int wifidb_get_gas_config(UINT advertisement_id, wifi_GASConfiguration_t *gas_in
     struct schema_Wifi_GAS_Config  *pcfg;
     json_t *where;
     int count;
-    char index[4] = {0};
+    char index[12] = {0};
     wifi_db_t *g_wifidb;
     g_wifidb = (wifi_db_t*) get_wifidb_obj();
 
@@ -6567,7 +6971,6 @@ int wifidb_get_wifi_vap_info(char *vap_name, wifi_vap_info_t *config,
             config->u.bss_info.mld_info.common_info.mld_enable = pcfg->mld_enable;
             config->u.bss_info.mld_info.common_info.mld_id = pcfg->mld_id;
             config->u.bss_info.mld_info.common_info.mld_link_id = pcfg->mld_link_id;
-            config->u.bss_info.mld_info.common_info.mld_apply = pcfg->mld_apply;
         }
     }
     free(pcfg);
@@ -7231,9 +7634,13 @@ int wifidb_init_radio_config_default(int radio_index,wifi_radio_operationParam_t
 #else
             cfg->variant = WIFI_80211_VARIANT_G | WIFI_80211_VARIANT_N;
 #endif
-#if defined (NEWPLATFORM_PORT) || defined (_GREXT02ACTS_PRODUCT_REQ_)
+#if defined (NEWPLATFORM_PORT) || defined (_GREXT02ACTS_PRODUCT_REQ_) || defined(_SCER11BEL_PRODUCT_REQ_) \
+ || defined(_XB10_PRODUCT_REQ_) || defined(_XB8_PRODUCT_REQ_) || defined(_XB7_PRODUCT_REQ_) \
+ || defined(_SR213_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_)
             cfg->variant |= WIFI_80211_VARIANT_AX;
-#endif /* NEWPLATFORM_PORT */
+#endif /* NEWPLATFORM_PORT || defined (_GREXT02ACTS_PRODUCT_REQ_) || defined(_SCER11BEL_PRODUCT_REQ_) \
+ || defined(_XB10_PRODUCT_REQ_) || defined(_XB8_PRODUCT_REQ_) || defined(_XB7_PRODUCT_REQ_) \
+ || defined(_SR213_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_)*/
 
 #if defined(CONFIG_IEEE80211BE)
 #if defined(_PLATFORM_BANANAPI_R4_) || defined(_GREXT02ACTS_PRODUCT_REQ_)
@@ -7660,7 +8067,7 @@ int wifidb_init_vap_config_default(int vap_index, wifi_vap_info_t *config,
             } else {
 #if defined(_XB8_PRODUCT_REQ_) || defined(_SR213_PRODUCT_REQ_) || defined(_XER5_PRODUCT_REQ_) || \
     defined(_SCER11BEL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_) ||                      \
-    defined(_PLATFORM_BANANAPI_R4_)
+    defined(_PLATFORM_BANANAPI_R4_) || defined (_XER2_PRODUCT_REQ_)
                 cfg->u.bss_info.security.mode = wifi_security_mode_wpa3_transition;
                 cfg->u.bss_info.security.wpa3_transition_disable = false;
                 cfg->u.bss_info.security.mfp = wifi_mfp_cfg_optional;
@@ -7713,15 +8120,15 @@ int wifidb_init_vap_config_default(int vap_index, wifi_vap_info_t *config,
         if (isVapPrivate(vap_index)) {
             cfg->u.bss_info.mld_info.common_info.mld_enable = 1;
             cfg->u.bss_info.mld_info.common_info.mld_id = 0;
+        } else {
+            cfg->u.bss_info.mld_info.common_info.mld_enable = 0;
+            cfg->u.bss_info.mld_info.common_info.mld_id = UNDEFINED_MLD_ID;
         }
-        /*TODO: Are values correct? */
-#else
+#else /* _PLATFORM_BANANAPI_R4_ */
         cfg->u.bss_info.mld_info.common_info.mld_enable = 0;
         cfg->u.bss_info.mld_info.common_info.mld_id = 255;
-#endif
-        cfg->u.bss_info.mld_info.common_info.mld_link_id = 255;
-        cfg->u.bss_info.mld_info.common_info.mld_apply = 1;
-
+#endif /* _PLATFORM_BANANAPI_R4_ */
+        cfg->u.bss_info.mld_info.common_info.mld_link_id = wifidb_get_default_mld_link_id(band);
         memset(&cfg->u.bss_info.mld_info.common_info.mld_addr, 0, sizeof(cfg->u.bss_info.mld_info.common_info.mld_addr));
         if (isVapPrivate(vap_index)) {
             cfg->u.bss_info.showSsid = true;
@@ -7742,7 +8149,7 @@ int wifidb_init_vap_config_default(int vap_index, wifi_vap_info_t *config,
             cfg->u.bss_info.showSsid = false;
         }
 
-#if defined(_XER5_PRODUCT_REQ_) || defined(_XB10_PRODUCT_REQ_) || defined(_SCER11BEL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_)
+#if defined(_XER5_PRODUCT_REQ_) || defined(_XB10_PRODUCT_REQ_) || defined(_SCER11BEL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_) || defined(_XER2_PRODUCT_REQ_)
         if (isVapLnfSecure(vap_index) || isVapPrivate(vap_index)) {
              cfg->u.bss_info.enabled = true; 
         }
@@ -7786,7 +8193,8 @@ int wifidb_init_vap_config_default(int vap_index, wifi_vap_info_t *config,
 
 #if defined(_XB7_PRODUCT_REQ_) || defined(_XB8_PRODUCT_REQ_) || defined(_XB10_PRODUCT_REQ_) || \
     defined(_SCER11BEL_PRODUCT_REQ_) || defined(_CBR2_PRODUCT_REQ_) ||                         \
-    defined(_SR213_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_)
+    defined(_SR213_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_) || \
+    defined(_XER2_PRODUCT_REQ_)	
         if (!isVapSTAMesh(vap_index)) {
             cfg->u.bss_info.hostap_mgt_frame_ctrl = true;
             wifi_util_info_print(WIFI_DB, "%s:%d vap_index:%d hostap_mgt_frame_ctrl:%d\n", __func__,
@@ -7794,7 +8202,8 @@ int wifidb_init_vap_config_default(int vap_index, wifi_vap_info_t *config,
         }
 #endif // defined(_XB7_PRODUCT_REQ_) || defined(_XB8_PRODUCT_REQ_) || defined(_XB10_PRODUCT_REQ_) ||
        // defined(_SCER11BEL_PRODUCT_REQ_) || defined(_CBR2_PRODUCT_REQ_) ||
-       // defined(_SR213_PRODUCT_REQ_) || \ defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_)
+       // defined(_SR213_PRODUCT_REQ_) || defined(_WNXL11BWL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_)
+       // defined(_XER2_PRODUCT_REQ_)
 
         cfg->u.bss_info.interop_ctrl = false;
         cfg->u.bss_info.inum_sta = 0;
@@ -8122,104 +8531,10 @@ void wifidb_init_default_value()
     wifidb_reset_macfilter_hashmap();
     wifidb_init_gas_config_default(&g_wifidb->global_config.gas_config);
     wifidb_init_rfc_config_default(&g_wifidb->rfc_dml_parameters);
+    wifidb_init_wei_rfc_config_default(get_wifi_db_wei_rfc_parameters());
     wifi_util_info_print(WIFI_DB,"%s:%d Wifi db update completed\n",__func__, __LINE__);
 
 }
-#if defined(CONFIG_IEEE80211BE) && !defined(CONFIG_GENERIC_MLO)
-static int get_ap_mac_by_vap_index(wifi_vap_info_map_t *hal_vap_info_map, int vap_index,  mac_address_t mac)
-{
-    unsigned int j = 0;
-
-    for (j = 0; j < hal_vap_info_map->num_vaps; j++) {
-        if ((int)hal_vap_info_map->vap_array[j].vap_index == vap_index) {
-            memcpy(mac, hal_vap_info_map->vap_array[j].u.bss_info.bssid, sizeof(mac_address_t));
-            return RETURN_OK;
-        }
-    }
-    wifi_util_error_print(WIFI_DB, "%s:%d vap_info not found for vap_index value: %d\n"
-        ,__FUNCTION__, __LINE__, vap_index);
-    return RETURN_ERR;
-}
-
-static int wifidb_vap_config_update_mld_mac()
-{
-    wifi_vap_info_map_t  *hal_vap_info_map = NULL;
-    wifi_vap_info_map_t *mgr_vap_info_map = NULL;
-    mac_address_t mlo_mac = {0};
-    mac_address_t zero_mac = {0};
-    unsigned char *mld_addr_map[MAX_NUM_RADIOS] = {0};
-    unsigned int r_idx=0;
-    unsigned int i = 0;
-    unsigned int k = 0;
-    int ret = RETURN_OK;
-
-    hal_vap_info_map = (wifi_vap_info_map_t *)malloc(sizeof(wifi_vap_info_map_t));
-    if (hal_vap_info_map == NULL) {
-        wifi_util_error_print(WIFI_DB, "%s:%d Failed to allocate memory for hal_vap_info_map\n",__FUNCTION__, __LINE__);
-        return RETURN_ERR;
-    }
-
-    for (i = 0; i < MLD_UNIT_COUNT; i++) {
-        memset(mld_addr_map, 0, sizeof(mld_addr_map));
-        memset(mlo_mac, 0, sizeof(mac_address_t));
-
-        wifi_util_info_print(WIFI_DB, "%s:%d: Updating MLO MAC for mld_unit %d\r\n", __func__, __LINE__, i);
-
-        for (r_idx=0; r_idx < getNumberRadios(); r_idx++) {
-            memset(hal_vap_info_map, 0, sizeof(wifi_vap_info_map_t));
-            /* wifi_hal_getRadioVapInfoMap is used  to get the macaddress of wireless interfaces */
-            ret = wifi_hal_getRadioVapInfoMap(r_idx, hal_vap_info_map);
-            if (ret != RETURN_OK) {
-                wifi_util_error_print(WIFI_DB, "%s:%d wifi_hal_getRadioVapInfoMap failed for radio: %d\n",__FUNCTION__, __LINE__, r_idx);
-                free(hal_vap_info_map);
-                hal_vap_info_map = NULL;
-                return ret;
-            }
-            /* vap map with loaded DB - find the main mlo vap */
-            mgr_vap_info_map = get_wifidb_vap_map(r_idx);
-            if (mgr_vap_info_map == NULL) {
-                wifi_util_error_print(WIFI_DB, "%s:%d get_wifidb_vap_map failed for radio: %d\n",__FUNCTION__, __LINE__, r_idx);
-                free(hal_vap_info_map);
-                hal_vap_info_map = NULL;
-                return RETURN_ERR;
-            }
-            for (k = 0; k < mgr_vap_info_map->num_vaps; k++) {
-                wifi_vap_info_t *vap_config = &mgr_vap_info_map->vap_array[k];
-                wifi_mld_common_info_t *mld_info = NULL;
-
-                if (isVapSTAMesh(vap_config->vap_index)) {
-                    continue;
-                }
-
-                mld_info = &vap_config->u.bss_info.mld_info.common_info;
-                if (i == 0) { /* Initialise all vap's mld_mac with interface mac */
-                    get_ap_mac_by_vap_index(hal_vap_info_map, vap_config->vap_index, mld_info->mld_addr);
-                }
-
-                if (mld_info->mld_enable && mld_info->mld_id == i) {
-                    mld_addr_map[r_idx] = mld_info->mld_addr; /* store mld_addr ptr to be updated later */
-                    if(mld_info->mld_link_id == 0) { /* check if the link is main MLO link */
-                        get_ap_mac_by_vap_index(hal_vap_info_map, vap_config->vap_index, mlo_mac);
-                    }
-                }
-            }
-        }
-
-        if (memcmp(mlo_mac, zero_mac, sizeof(mac_address_t)) == 0) {
-            continue;
-        }
-
-        for (r_idx = 0; r_idx < getNumberRadios(); r_idx++) {
-            if (mld_addr_map[r_idx] != NULL) {
-                memcpy(mld_addr_map[r_idx], mlo_mac, sizeof(mac_address_t));
-            }
-        }
-    }
-    free(hal_vap_info_map);
-    hal_vap_info_map = NULL;
-    return RETURN_OK;
-}
-#endif // CONFIG_IEEE80211BE && !CONFIG_GENERIC_MLO
 
 /************************************************************************************
  ************************************************************************************
@@ -8228,7 +8543,7 @@ static int wifidb_vap_config_update_mld_mac()
   Description : Init global cache with wifidb persistant data
  *************************************************************************************
 ********************************************** ****************************************/
-void init_wifidb_data()
+void init_wifidb_data(void)
 {
     static bool db_param_init = false;
     if (db_param_init == true) {
@@ -8329,18 +8644,43 @@ void init_wifidb_data()
         }
         wifidb_update_gas_config(g_wifidb->global_config.gas_config.AdvertisementID, &g_wifidb->global_config.gas_config);
         pthread_mutex_unlock(&g_wifidb->data_cache_lock);
+
+        wei_rfc_dml_parameters_t *wei_rfc_param = get_wifi_db_wei_rfc_parameters();
+        wifidb_init_wei_rfc_config_default(wei_rfc_param);
+        wifidb_update_wei_rfc_config(wei_rfc_param);
+
         remove_onewifi_factory_reset_reboot_flag();
         create_onewifi_fr_wifidb_reset_done_flag();
         wifi_util_info_print(WIFI_DB,"%s:%d FactoryReset done. wifidb updated with default values.\n",__func__, __LINE__);
     }
     else {
         dbwritten = true;
-        if (wifidb_get_rfc_config(0,rfc_param) != 0) {
+        if (wifidb_get_rfc_config(0, rfc_param) != 0) {
             wifi_util_error_print(WIFI_DB,"%s:%d: Error getting RFC config\n",__func__, __LINE__);
         }
-#ifdef ALWAYS_ENABLE_AX_2G
-        wifidb_update_rfc_config(0, rfc_param);
-#endif
+        else {
+                if(wifidb_overide_rfc_config(rfc_param) == true) {
+                    wifidb_update_rfc_config(0, rfc_param);
+                }
+        }
+
+        {
+            wei_rfc_dml_parameters_t *wei_rfc_param = get_wifi_db_wei_rfc_parameters();
+            if (wifidb_get_wei_rfc_config(wei_rfc_param) != 0) {
+                wifi_util_info_print(WIFI_DB,
+                    "%s:%d: Wifi_Wei_Rfc_Config empty (first boot/upgrade); seeding defaults\n",
+                    __func__, __LINE__);
+                wifidb_init_wei_rfc_config_default(wei_rfc_param);
+                wifidb_update_wei_rfc_config(wei_rfc_param);
+            }
+            // To avoid sync issues from onewifi wifidb to wei push wei rfc config here
+            wei_rfc_field_update_t boot_upd;
+            memset(&boot_upd, 0, sizeof(boot_upd));
+            boot_upd.field_id = -1;
+            push_event_to_ctrl_queue(&boot_upd, sizeof(boot_upd), wifi_event_type_command,
+                wifi_event_type_wei_rfc_config, NULL);
+        }
+
         get_wifi_country_code_from_bootstrap_json(country_code, COUNTRY_CODE_LEN);
         pthread_mutex_lock(&g_wifidb->data_cache_lock);
         for (r_index = 0; r_index < num_radio; r_index++) {
@@ -8450,9 +8790,6 @@ void init_wifidb_data()
             pthread_mutex_unlock(&g_wifidb->data_cache_lock);
             return;
         }
-#if defined(CONFIG_IEEE80211BE) && !defined(CONFIG_GENERIC_MLO)
-        wifidb_vap_config_update_mld_mac();
-#endif // CONFIG_IEEE80211BE && !CONFIG_GENERIC_MLO
         pthread_mutex_unlock(&g_wifidb->data_cache_lock);
     }
 
@@ -8485,6 +8822,7 @@ int start_wifidb_monitor()
     ONEWIFI_OVSDB_TABLE_MONITOR(g_wifidb->wifidb_fd, Wifi_Passpoint_Config, true);
     ONEWIFI_OVSDB_TABLE_MONITOR(g_wifidb->wifidb_fd, Wifi_Anqp_Config, true);
     ONEWIFI_OVSDB_TABLE_MONITOR(g_wifidb->wifidb_fd, Wifi_Ignite_Config, true);
+    ONEWIFI_OVSDB_TABLE_MONITOR(g_wifidb->wifidb_fd, Wifi_Wei_Rfc_Config, true);
     return 0;
 }
 
@@ -8531,6 +8869,7 @@ int init_wifidb_tables()
     ONEWIFI_OVSDB_TABLE_INIT(Wifi_Passpoint_Config, vap_name);
     ONEWIFI_OVSDB_TABLE_INIT(Wifi_Anqp_Config, vap_name);
     ONEWIFI_OVSDB_TABLE_INIT(Wifi_Ignite_Config, ignite_name);
+    ONEWIFI_OVSDB_TABLE_INIT(Wifi_Wei_Rfc_Config, wei_rfc_id);
     //connect to wifidb with sock path
     if (is_db_consolidated()) {
         snprintf(g_wifidb->wifidb_sock_path, sizeof(g_wifidb->wifidb_sock_path), WIFIDB_CONSOLIDATED_PATH);
@@ -8630,7 +8969,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
 
     memset(strValue, 0, sizeof(strValue));
 #ifndef NEWPLATFORM_PORT
-    str = p_ccsp_desc->psm_get_value_fn(WiFivAPStatsFeatureEnable, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WiFivAPStatsFeatureEnable, strValue, sizeof(strValue));
     if (str != NULL) {
         convert_ascii_string_to_bool(str, &global_cfg->vap_stats_feature);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->vap_stats_feature; is %d and str is %s\n", global_cfg->vap_stats_feature, str);
@@ -8639,7 +8978,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(WifiVlanCfgVersion, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WifiVlanCfgVersion, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->vlan_cfg_version = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->vlan_cfg_version is %d and str is %s and atoi(str) is %d\n", global_cfg->vlan_cfg_version, str, atoi(str));
@@ -8648,7 +8987,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(PreferPrivate, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(PreferPrivate, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->prefer_private = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->prefer_private is %d and str is %s and atoi(str) is %d\n", global_cfg->prefer_private, str, atoi(str));
@@ -8657,7 +8996,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(NotifyWiFiChanges, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(NotifyWiFiChanges, strValue, sizeof(strValue));
     if (str != NULL) {
         convert_ascii_string_to_bool(str, &global_cfg->notify_wifi_changes);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->notify_wifi_changes is %d and str is %s\n", global_cfg->notify_wifi_changes, str);
@@ -8666,7 +9005,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(DiagnosticEnable, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(DiagnosticEnable, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->diagnostic_enable = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->diagnostic_enable is %d and str is %s and atoi(str) is %d\n", global_cfg->diagnostic_enable, str, atoi(str));
@@ -8675,7 +9014,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(GoodRssiThreshold, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(GoodRssiThreshold, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->good_rssi_threshold = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->good_rssi_threshold is %d and str is %s and atoi(str) is %d\n", global_cfg->good_rssi_threshold, str, atoi(str));
@@ -8684,7 +9023,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(AssocCountThreshold, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(AssocCountThreshold, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->assoc_count_threshold = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->assoc_count_threshold is %d and str is %s and atoi(str) is %d\n", global_cfg->assoc_count_threshold, str, atoi(str));
@@ -8693,7 +9032,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(AssocMonitorDuration, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(AssocMonitorDuration, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->assoc_monitor_duration = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->assoc_monitor_duration is %d and str is %s and atoi(str) is %d\n", global_cfg->assoc_monitor_duration, str, atoi(str));
@@ -8702,7 +9041,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(AssocGateTime, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(AssocGateTime, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->assoc_gate_time = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->assoc_gate_time is %d and str is %s and atoi(str) is %d\n", global_cfg->assoc_gate_time, str, atoi(str));
@@ -8711,7 +9050,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(WhixLoginterval, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WhixLoginterval, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->whix_log_interval = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->whix_log_interval is %d and str is %s and atoi(str) is %d\n", global_cfg->whix_log_interval, str, atoi(str));
@@ -8721,7 +9060,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(WhixChUtilityLoginterval, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WhixChUtilityLoginterval, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->whix_chutility_loginterval = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"%s:%d global_cfg->whix_chutility_log_interval is %d and str is %s and atoi(str) is %d\n", __func__, __LINE__, global_cfg->whix_chutility_loginterval, str, atoi(str));
@@ -8731,7 +9070,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(RapidReconnectIndicationEnable, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(RapidReconnectIndicationEnable, strValue, sizeof(strValue));
     if (str != NULL) {
         convert_ascii_string_to_bool(str, &global_cfg->rapid_reconnect_enable);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->rapid_reconnect_enable is %d and str is %s\n", global_cfg->rapid_reconnect_enable, str);
@@ -8740,7 +9079,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(FeatureMFPConfig, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(FeatureMFPConfig, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->mfp_config_feature = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->mfp_config_feature is %d and str is %s and atoi(str) is %d\n", global_cfg->mfp_config_feature, str, atoi(str));
@@ -8749,7 +9088,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(WiFiTxOverflowSelfheal, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WiFiTxOverflowSelfheal, strValue, sizeof(strValue));
     if (str != NULL) {
         convert_ascii_string_to_bool(str, &global_cfg->tx_overflow_selfheal);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->tx_overflow_selfheal is %d and str is %s\n", global_cfg->tx_overflow_selfheal, str);
@@ -8758,7 +9097,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(WiFiForceDisableWiFiRadio, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WiFiForceDisableWiFiRadio, strValue, sizeof(strValue));
     if (str != NULL) {
         convert_ascii_string_to_bool(str, &global_cfg->force_disable_radio_feature);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->force_disable_radio_feature is %d and str is %s\n", global_cfg->force_disable_radio_feature, str);
@@ -8767,7 +9106,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(WiFiForceDisableRadioStatus, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WiFiForceDisableRadioStatus, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->force_disable_radio_status = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->force_disable_radio_status is %d and str is %s and atoi(str) is %d\n", global_cfg->force_disable_radio_status, str, atoi(str));
@@ -8776,7 +9115,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(ValidateSSIDName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(ValidateSSIDName, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->validate_ssid = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->validate_ssid is %d and str is %s and atoi(str) is %d\n", global_cfg->validate_ssid, str, atoi(str));
@@ -8785,7 +9124,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(FixedWmmParams, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(FixedWmmParams, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->fixed_wmm_params = atoi(strValue);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->fixed_wmm_params is %d and str is %s and atoi(str) is %d\n", global_cfg->fixed_wmm_params, str, atoi(str));
@@ -8795,7 +9134,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
 
     memset(strValue, 0, sizeof(strValue));
 #endif // NEWPLATFORM_PORT
-    str = p_ccsp_desc->psm_get_value_fn(TR181_WIFIREGION_Code, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(TR181_WIFIREGION_Code, strValue, sizeof(strValue));
     if (str != NULL) {
         snprintf(global_cfg->wifi_region_code, sizeof(global_cfg->wifi_region_code), "%s", str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->wifi_region_code is %s and str is %s \n", global_cfg->wifi_region_code, str);
@@ -8805,7 +9144,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
 
 #ifndef NEWPLATFORM_PORT
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(WpsPin, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WpsPin, strValue, sizeof(strValue));
     if (str != NULL) {
         // global_cfg->wps_pin = atoi(str);
         snprintf(global_cfg->wps_pin, sizeof(global_cfg->wps_pin), "%s", str);
@@ -8818,7 +9157,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(PreferPrivateConfigure, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(PreferPrivateConfigure, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->prefer_private_configure = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->prefer_private_configure is %d and str is %s and atoi(str) is %d\n", global_cfg->prefer_private_configure, str, atoi(str));
@@ -8827,7 +9166,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(FactoryReset, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(FactoryReset, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->factory_reset = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->factory_reset is %d and str is %s and atoi(str) is %d\n", global_cfg->factory_reset, str, atoi(str));
@@ -8836,7 +9175,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(BandSteer_Enable, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(BandSteer_Enable, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->bandsteering_enable = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->bandsteering_enable is %d and str is %s and atoi(str) is %d\n", global_cfg->bandsteering_enable, str, atoi(str));
@@ -8845,7 +9184,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(InstWifiClientEnabled, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(InstWifiClientEnabled, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->inst_wifi_client_enabled = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->inst_wifi_client_enabled is %d and str is %s and atoi(str) is %d\n", global_cfg->inst_wifi_client_enabled, str, atoi(str));
@@ -8854,7 +9193,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(InstWifiClientReportingPeriod, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(InstWifiClientReportingPeriod, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->inst_wifi_client_reporting_period = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->inst_wifi_client_reporting_period is %d and str is %s and atoi(str) is %d\n", global_cfg->inst_wifi_client_reporting_period, str, atoi(str));
@@ -8863,7 +9202,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(InstWifiClientMacAddress, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(InstWifiClientMacAddress, strValue, sizeof(strValue));
     if (str != NULL) {
         str_to_mac_bytes(str, global_cfg->inst_wifi_client_mac);
         //strncpy(global_cfg->inst_wifi_client_mac,str,sizeof(global_cfg->inst_wifi_client_mac)-1);
@@ -8873,7 +9212,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(InstWifiClientDefReportingPeriod, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(InstWifiClientDefReportingPeriod, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->inst_wifi_client_def_reporting_period = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->inst_wifi_client_def_reporting_period is %d and str is %s and atoi(str) is %d\n", global_cfg->inst_wifi_client_def_reporting_period, str, atoi(str));
@@ -8882,7 +9221,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(WiFiActiveMsmtEnabled, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WiFiActiveMsmtEnabled, strValue, sizeof(strValue));
     if (str != NULL) {
         convert_ascii_string_to_bool(str, &global_cfg->wifi_active_msmt_enabled);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->wifi_active_msmt_enabled is %d and str is %s\r\n", global_cfg->wifi_active_msmt_enabled, str);
@@ -8891,7 +9230,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(WiFiActiveMsmtPktSize, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WiFiActiveMsmtPktSize, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->wifi_active_msmt_pktsize = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->wifi_active_msmt_pktsize is %d and str is %s and atoi(str) is %d\n", global_cfg->wifi_active_msmt_pktsize, str, atoi(str));
@@ -8900,7 +9239,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(WiFiActiveMsmtNumberOfSample, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WiFiActiveMsmtNumberOfSample, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->wifi_active_msmt_num_samples = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->wifi_active_msmt_num_samples is %d and str is %s and atoi(str) is %d\n", global_cfg->wifi_active_msmt_num_samples, str, atoi(str));
@@ -8909,7 +9248,7 @@ int wifi_db_update_global_config(wifi_global_param_t *global_cfg)
     }
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(WiFiActiveMsmtSampleDuration, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WiFiActiveMsmtSampleDuration, strValue, sizeof(strValue));
     if (str != NULL) {
         global_cfg->wifi_active_msmt_sample_duration = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"global_cfg->wifi_active_msmt_sample_duration is %d and str is %s and atoi(str) is %d\n", global_cfg->wifi_active_msmt_sample_duration, str, atoi(str));
@@ -8933,14 +9272,16 @@ int get_total_mac_list_from_psm(int instance_number, unsigned int *total_entries
     int l_total_entries = 0;
     char recName[256] = {0};
     char strValue[256] = {0};
+    char mac_strValue[256] = {0};
     char *l_strValue = NULL;
     wifi_ccsp_desc_t *p_ccsp_desc = &get_wificcsp_obj()->desc;
 
     memset(recName, '\0', sizeof(recName));
     snprintf(recName, sizeof(recName), MacFilterList, instance_number);
     memset(strValue, 0, sizeof(strValue));
+    memset(mac_strValue, 0, sizeof(mac_strValue));
     wifi_util_dbg_print(WIFI_MGR, "%s:%d  recName: %s instance_number:%d\n",__func__, __LINE__, recName, instance_number);
-    l_strValue = p_ccsp_desc->psm_get_value_fn(recName, l_strValue);
+    l_strValue = p_ccsp_desc->psm_get_value_fn(recName, mac_strValue, sizeof(mac_strValue));
     if ((l_strValue != NULL) && (strlen(l_strValue) > 0))
     {
         wifi_util_dbg_print(WIFI_MGR, "%s:%d  mac list data:%s\n",__func__, __LINE__, l_strValue);
@@ -8979,7 +9320,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
         memset(recName, 0, sizeof(recName));
         memset(strValue, 0, sizeof(strValue));
         snprintf(recName, sizeof(recName), Tscan, instance_number);
-        str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+        str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
         if (str != NULL) {
             radio_feat_cfg->OffChanTscanInMsec = atoi(str);
             wifi_util_dbg_print(WIFI_MGR,"radio_feat_cfg->OffChanTscanInMsec is %d and str is %s and atoi(str) is %d\n", radio_feat_cfg->OffChanTscanInMsec, str, atoi(str));
@@ -8990,7 +9331,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
         memset(recName, 0, sizeof(recName));
         memset(strValue, 0, sizeof(strValue));
         snprintf(recName, sizeof(recName), Nscan, instance_number);
-        str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+        str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
         if (str != NULL) {
             radio_feat_cfg->OffChanNscanInSec = atoi(str);
             wifi_util_dbg_print(WIFI_MGR,"radio_feat_cfg->OffChanNscanInSec is %d and str is %s and atoi(str) is %d\n", radio_feat_cfg->OffChanNscanInSec, str, atoi(str));
@@ -9001,7 +9342,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
         memset(recName, 0, sizeof(recName));
         memset(strValue, 0, sizeof(strValue));
         snprintf(recName, sizeof(recName), Tidle, instance_number);
-        str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+        str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
         if (str != NULL) {
             radio_feat_cfg->OffChanTidleInSec = atoi(str);
             wifi_util_dbg_print(WIFI_MGR,"radio_feat_cfg->OffChanTidleInSec is %d and str is %s and atoi(str) is %d\n", radio_feat_cfg->OffChanTidleInSec, str, atoi(str));
@@ -9014,7 +9355,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), CTSProtection, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->ctsProtection = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->ctsProtection is %d and str is %s and atoi(str) is %d\n", radio_cfg->ctsProtection, str, atoi(str));
@@ -9025,7 +9366,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), BeaconInterval, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->beaconInterval = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->beaconInterval is %d and str is %s and atoi(str) is %d\n", radio_cfg->beaconInterval, str, atoi(str));
@@ -9036,7 +9377,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), DTIMInterval, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->dtimPeriod = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->dtimPeriod is %d and str is %s and atoi(str) is %d\n", radio_cfg->dtimPeriod, str, atoi(str));
@@ -9047,7 +9388,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), FragThreshold, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->fragmentationThreshold = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->fragmentationThreshold is %d and str is %s and atoi(str) is %d\n", radio_cfg->fragmentationThreshold, str, atoi(str));
@@ -9058,7 +9399,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), RTSThreshold, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->rtsThreshold = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->rtsThreshold is %d and str is %s and atoi(str) is %d\n", radio_cfg->rtsThreshold, str, atoi(str));
@@ -9069,7 +9410,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), ObssCoex, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->obssCoex = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->obssCoex is %d and str is %s and atoi(str) is %d\n", radio_cfg->obssCoex, str, atoi(str));
@@ -9080,7 +9421,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), STBCEnable, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->stbcEnable = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->stbcEnable is %d and str is %s and atoi(str) is %d\n", radio_cfg->stbcEnable, str, atoi(str));
@@ -9091,7 +9432,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), GuardInterval, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->guardInterval = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->guardInterval is %d and str is %s and atoi(str) is %d\n", radio_cfg->guardInterval, str, atoi(str));
@@ -9102,7 +9443,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), GreenField, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->greenFieldEnable = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->greenFieldEnable is %d and str is %s and atoi(str) is %d\n", radio_cfg->greenFieldEnable, str, atoi(str));
@@ -9113,7 +9454,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), TransmitPower, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->transmitPower = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->transmitPower is %d and str is %s and atoi(str) is %d\n", radio_cfg->transmitPower, str, atoi(str));
@@ -9124,7 +9465,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), UserControl, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->userControl = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->userControl is %d and str is %s and atoi(str) is %d\n", radio_cfg->userControl, str, atoi(str));
@@ -9135,7 +9476,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), AdminControl, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->adminControl = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->adminControl is %d and str is %s and atoi(str) is %d\n", radio_cfg->adminControl, str, atoi(str));
@@ -9146,7 +9487,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), MeasuringRateRd, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->radioStatsMeasuringRate = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->chanUtilThreshold is %d and str is %s and ansc_atoi-str is %d\n", radio_cfg->chanUtilThreshold, str, atoi(str));
@@ -9157,7 +9498,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), MeasuringIntervalRd, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->radioStatsMeasuringInterval = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->radioStatsMeasuringInterval is %d and str is %s and atoi(str) is %d\n", radio_cfg->radioStatsMeasuringInterval, str, atoi(str));
@@ -9168,7 +9509,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), SetChanUtilThreshold, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->chanUtilThreshold = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->chanUtilThreshold is %d and str is %s and ansc_atoi-str is %d\n", radio_cfg->chanUtilThreshold, str, atoi(str));
@@ -9179,7 +9520,7 @@ void get_radio_params_from_psm(unsigned int radio_index, wifi_radio_operationPar
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), SetChanUtilSelfHealEnable, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         radio_cfg->chanUtilSelfHealEnable = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"radio_cfg->chanUtilSelfHealEnable is %d and str is %s and atoi(str) is %d\n", radio_cfg->chanUtilSelfHealEnable, str, atoi(str));
@@ -9263,7 +9604,7 @@ void get_psm_mac_list_entry(unsigned int instance_number, char *l_vap_name, unsi
         memset(recName, 0, sizeof(recName));
         memset(strValue, 0, sizeof(strValue));
         snprintf(recName, sizeof(recName), MacFilterDevice, instance_number, index);
-        str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+        str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
         if (str != NULL) {
             snprintf(temp_psm_mac_param->device_name, sizeof(temp_psm_mac_param->device_name), "%s", str);
             wifi_util_dbg_print(WIFI_MGR,"psm get device_name is %s\r\n", str);
@@ -9274,7 +9615,7 @@ void get_psm_mac_list_entry(unsigned int instance_number, char *l_vap_name, unsi
         memset(recName, 0, sizeof(recName));
         memset(strValue, 0, sizeof(strValue));
         snprintf(recName, sizeof(recName), MacFilter, instance_number, index);
-        str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+        str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
         if (str != NULL) {
             str_to_mac_bytes(str, temp_psm_mac_param->mac);
             wifi_util_dbg_print(WIFI_MGR,"psm get mac is %s\n", str);
@@ -9313,7 +9654,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), WmmEnable, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         bss_cfg->wmm_enabled = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"bss_cfg->wmm_enabled is %d and str is %s and atoi(str) is %d\n", bss_cfg->wmm_enabled, str, atoi(str));
@@ -9324,7 +9665,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), UAPSDEnable, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         bss_cfg->UAPSDEnabled = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"bss_cfg->UAPSDEnabled is %d and str is %s and atoi(str) is %d\n", bss_cfg->UAPSDEnabled, str, atoi(str));
@@ -9335,7 +9676,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), vAPStatsEnable, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         convert_ascii_string_to_bool(str, (bool *)&bss_cfg->vapStatsEnable);
         wifi_util_dbg_print(WIFI_MGR,"bss_cfg->vapStatsEnable is %d and str is %s\n", bss_cfg->vapStatsEnable, str);
@@ -9346,7 +9687,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), WmmNoAck, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         bss_cfg->wmmNoAck = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"bss_cfg->wmmNoAck is %d and str is %s and atoi(str) is %d\n", bss_cfg->wmmNoAck, str, atoi(str));
@@ -9357,7 +9698,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), BssMaxNumSta, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         if ((isVapPrivate(vap_config->vap_index)) && (atoi(str) == 0)) {
             bss_cfg->bssMaxSta = wifi_mgr->hal_cap.wifi_prop.BssMaxStaAllow;
@@ -9373,7 +9714,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), MacFilterMode, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         unsigned int mf_mode = atoi(str);
         if (mf_mode == 0) {
@@ -9394,7 +9735,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), ApIsolationEnable, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         bss_cfg->isolation = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"bss_cfg->isolation is %d and str is %s and atoi(str) is %d\n", bss_cfg->isolation, str, atoi(str));
@@ -9405,7 +9746,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), BSSTransitionActivated, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         convert_ascii_string_to_bool(str, (bool *)&bss_cfg->bssTransitionActivated);
         wifi_util_dbg_print(WIFI_MGR,"bss_cfg->bssTransitionActivated is %d and str is %s\n", bss_cfg->bssTransitionActivated, str);
@@ -9416,7 +9757,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), BssHotSpot, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         bss_cfg->bssHotspot = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"bss_cfg->bssHotspot is %d and str is %s and atoi(str) is %d\n", bss_cfg->bssHotspot, str, atoi(str));
@@ -9428,7 +9769,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(strValue, 0, sizeof(strValue));
 #ifdef FEATURE_SUPPORT_WPS
     snprintf(recName, sizeof(recName), WpsPushButton, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         bss_cfg->wpsPushButton = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"bss_cfg->wpsPushButton is %d and str is %s and atoi(str) is %d\n", bss_cfg->wpsPushButton, str, atoi(str));
@@ -9440,7 +9781,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), RapidReconnThreshold, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         bss_cfg->rapidReconnThreshold = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"bss_cfg->rapidReconnThreshold is %d and str is %s and atoi(str) is %d\n", bss_cfg->rapidReconnThreshold, str, atoi(str));
@@ -9451,7 +9792,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), RapidReconnCountEnable, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         bss_cfg->rapidReconnectEnable = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"bss_cfg->rapidReconnectEnable is %d and str is %s and atoi(str) is %d\n", bss_cfg->rapidReconnectEnable, str, atoi(str));
@@ -9462,7 +9803,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), NeighborReportActivated, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         convert_ascii_string_to_bool(str, (bool *)&bss_cfg->nbrReportActivated);
         wifi_util_dbg_print(WIFI_MGR,"bss_cfg->nbrReportActivated is %d and str is %s\n", bss_cfg->nbrReportActivated, str);
@@ -9473,7 +9814,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), ApMFPConfig, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     int security_mfp = 0;
     if (str != NULL) {
         convert_security_mode_string_to_integer((int *)&security_mfp, str);
@@ -9485,7 +9826,7 @@ int get_vap_params_from_psm(unsigned int vap_index, wifi_vap_info_t *vap_config,
     memset(recName, 0, sizeof(recName));
     memset(strValue, 0, sizeof(strValue));
     snprintf(recName, sizeof(recName), BeaconRateCtl, instance_number);
-    str = p_ccsp_desc->psm_get_value_fn(recName, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(recName, strValue, sizeof(strValue));
     if (str != NULL) {
         snprintf(bss_cfg->beaconRateCtl, sizeof(bss_cfg->beaconRateCtl), "%s", str);
         wifi_util_dbg_print(WIFI_MGR,"bss_cfg->beaconRateCtl is %s and str is %s \r\n", bss_cfg->beaconRateCtl, str);
@@ -9659,7 +10000,7 @@ int wifi_db_update_psm_values()
 }
 
 //static void bus_subscription_handler(bus_handle_t handle, bus_event_t *event,
-static void bus_subscription_handler(char *event_name, raw_data_t *p_data, void *userData)
+static void bus_subscription_handler(char *event_name, bus_data_prop_t *p_data, void *userData)
 {
     (void)p_data;
     (void)userData;
@@ -9699,7 +10040,7 @@ int get_wifi_db_psm_enable_status(bool *wifi_psm_db_enabled)
     wifi_ccsp_desc_t *p_ccsp_desc = &get_wificcsp_obj()->desc;
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(WIFI_PSM_DB_NAMESPACE, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(WIFI_PSM_DB_NAMESPACE, strValue, sizeof(strValue));
     if (str != NULL) {
         *wifi_psm_db_enabled = atoi(str);
         wifi_util_dbg_print(WIFI_MGR,"str is %s and wifi_psm_db_enabled is %d\n", str, *wifi_psm_db_enabled);
@@ -9718,7 +10059,7 @@ int get_wifi_last_reboot_reason_psm_value(char *last_reboot_reason)
     wifi_ccsp_desc_t *p_ccsp_desc = &get_wificcsp_obj()->desc;
 
     memset(strValue, 0, sizeof(strValue));
-    str = p_ccsp_desc->psm_get_value_fn(LAST_REBOOT_REASON_NAMESPACE, strValue);
+    str = p_ccsp_desc->psm_get_value_fn(LAST_REBOOT_REASON_NAMESPACE, strValue, sizeof(strValue));
     if (str != NULL) {
         strcpy(last_reboot_reason, str);
         wifi_util_dbg_print(WIFI_MGR,"str is %s and last_reboot_reason is %s\n", str, last_reboot_reason);

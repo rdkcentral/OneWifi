@@ -74,7 +74,8 @@ static void to_plan_char(unsigned char *plan, unsigned char *key)
 {
     int i = 0;
     wifi_ctrl_t *ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
-    int size = (ctrl->network_mode == rdk_dev_mode_type_gw) ? 16 : 36;
+    int size = (ctrl->network_mode == rdk_dev_mode_type_gw ||
+                ctrl->network_mode == rdk_dev_mode_type_em_colocated_node) ? 16 : 36;
     for(i=0; i<size; i++)
     {
         sscanf((char*)plan,"%c",(char*)&key[i]);
@@ -1936,9 +1937,13 @@ void stream_client_msmt_data(bool ActiveMsmtFlag)
             return;
         }
 
-        if (ctrl->network_mode == rdk_dev_mode_type_gw) {
+	    wifi_util_info_print(WIFI_BLASTER,"%s:%d status of blaster: %s\n", __func__, __LINE__,  active_msmt_status_to_str(act_monitor->status));
+
+        if (ctrl->network_mode == rdk_dev_mode_type_gw ||
+            ctrl->network_mode == rdk_dev_mode_type_em_colocated_node) {
             upload_single_client_active_msmt_data(sta);
-        } else if (act_monitor->status != ACTIVE_MSMT_STATUS_SUCCEED && ctrl->network_mode == rdk_dev_mode_type_ext) {
+        } else if (ctrl->network_mode == rdk_dev_mode_type_ext ||
+            ctrl->network_mode == rdk_dev_mode_type_em_node) {
             pod_upload_single_client_active_msmt_data(sta);
         }
     }
