@@ -34,6 +34,7 @@
 #include "run_qmgr.h"
 #define NEIGHBOR_SCAN_RESULT_INTERVAL 40000 // 40 sec
 #define MAX_VAP_INDEX 24
+#define ANQP_HS2_MIN_LEN 6
 
 #define CHAN_UTIL_INTERVAL_MS 900000 // 15 mins
 #define TELEMETRY_UPDATE_INTERVAL_MS 3600000 // 1 hour
@@ -391,16 +392,30 @@ static wifi_anqp_node_t* convert_frame_data_to_anqp(int ap_index, mac_address_t 
     bool first = true;
     unsigned short *query_list_id;
     unsigned char *buff, *query_list_hs_id;
+    unsigned char *end = attrib + len;
 
     buff = attrib;
 
     while (buff < (attrib+len))
     {
+        if ((size_t)(end - buff) < sizeof(wifi_anqp_element_format_t)) {
+            wifi_util_dbg_print(WIFI_CTRL, "%s:%d: Unable to parse ANQP element\n", __func__, __LINE__);
+            break;
+        }
         anqp_info = (wifi_anqp_element_format_t *)buff;
+
+        if (anqp_info->len > (size_t)(end - buff) - sizeof(wifi_anqp_element_format_t)) {
+            wifi_util_dbg_print(WIFI_CTRL, "%s:%d: Unable to parse ANQP element\n", __func__, __LINE__);
+            break;
+        }
 
         if (anqp_info->info_id == wifi_anqp_element_name_vendor_specific)
         {
             anqp_hs_2_info = (wifi_hs_2_anqp_element_format_t *)buff;
+            if (anqp_hs_2_info->len < ANQP_HS2_MIN_LEN) {
+                wifi_util_dbg_print(WIFI_CTRL, "%s:%d: Unable to parse HS2.0 element\n", __func__, __LINE__);
+                break;
+            }
 
             if (memcmp(anqp_hs_2_info->oi, wfa_oui, sizeof(wfa_oui)) != 0)
             {
@@ -411,8 +426,10 @@ static wifi_anqp_node_t* convert_frame_data_to_anqp(int ap_index, mac_address_t 
             anqp_hs_2_queries_len = anqp_hs_2_info->len - 6;//wifi_oui(3) + Type(1) + SubType(1) + Reserved (1)
             query_list_hs_id = anqp_hs_2_info->payload;
 
-            while (anqp_hs_2_queries_len)
-            {
+            while (anqp_hs_2_queries_len > 0) {
+                if (query_list_hs_id >= end) {
+                    break;
+                }
 
                 tmp = (wifi_anqp_node_t *)malloc(sizeof(wifi_anqp_node_t));
                 memset((unsigned char *)tmp, 0, sizeof(wifi_anqp_node_t));
@@ -445,12 +462,20 @@ static wifi_anqp_node_t* convert_frame_data_to_anqp(int ap_index, mac_address_t 
         }
         else if (anqp_info->info_id == wifi_anqp_element_name_query_list)
         {
+            if (anqp_info->len % sizeof(unsigned short) != 0) {
+                wifi_util_dbg_print(WIFI_CTRL, "%s:%d: Unable to parse ANQP query list\n", __func__, __LINE__);
+                break;
+            }
             anqp_queries_len = anqp_info->len;
 
             query_list_id = (unsigned short *)anqp_info->info;
 
             while (anqp_queries_len > 0)
             {
+                if ((size_t)(end - (unsigned char *)query_list_id) < sizeof(unsigned short)) {
+                    break;
+                }
+
                 tmp = (wifi_anqp_node_t *)malloc(sizeof(wifi_anqp_node_t));
                 memset((unsigned char *)tmp, 0, sizeof(wifi_anqp_node_t));
 
@@ -479,7 +504,7 @@ static wifi_anqp_node_t* convert_frame_data_to_anqp(int ap_index, mac_address_t 
                 query_list_id++;
             }
 
-            buff = (unsigned char *)query_list_id;
+            buff += sizeof(wifi_anqp_element_format_t) + anqp_info->len;
         }
         else
         {
@@ -1488,8 +1513,10 @@ void kick_all_macs(int vap_index, int timeout, rdk_wifi_vap_info_t *rdk_vap_info
     mac_addr_str_t mac_str;
     kick_details_t *kick_details = NULL;
     bool has_successful_operations = false;
+    size_t maclist_size = 2048;
+    size_t offset = 0;
 
-    assoc_maclist = (char *)malloc(2048);
+    assoc_maclist = (char *)malloc(maclist_size);
     kick_details = (kick_details_t *)malloc(sizeof(kick_details_t));
 
     if (assoc_maclist == NULL || kick_details == NULL) {
@@ -1498,7 +1525,7 @@ void kick_all_macs(int vap_index, int timeout, rdk_wifi_vap_info_t *rdk_vap_info
         goto cleanup;
     }
 
-    memset(assoc_maclist, 0, 2048);
+    memset(assoc_maclist, 0, maclist_size);
     memset(kick_details, 0, sizeof(kick_details_t));
 
     if (rdk_vap_info->associated_devices_map == NULL) {
@@ -1513,9 +1540,15 @@ void kick_all_macs(int vap_index, int timeout, rdk_wifi_vap_info_t *rdk_vap_info
         to_mac_str(assoc_dev_data->dev_stats.cli_MACAddress, mac_str);
 
         if (handle_acl_operation(vap_index, mac_str, vap_info, rdk_vap_info, true) == RETURN_OK) {
-            strcat(assoc_maclist, mac_str);
-            strcat(assoc_maclist, ",");
-            has_successful_operations = true;
+            int written = snprintf(assoc_maclist + offset, maclist_size - offset, "%s,", mac_str);
+            if (written > 0 && (size_t)written < (maclist_size - offset)) {
+                offset += written;
+                has_successful_operations = true;
+            } else {
+                wifi_util_error_print(WIFI_CTRL, "%s:%d maclist buffer truncated for vap %d\n",
+                    __func__, __LINE__, vap_index);
+                break;
+            }
         }
 
         assoc_dev_data = hash_map_get_next(rdk_vap_info->associated_devices_map, assoc_dev_data);
@@ -4236,6 +4269,7 @@ static void process_monitor_init_command(void)
     }
     free(data);
 }
+
 void process_rsn_override_rfc(bool type)
 {
     wifi_rfc_dml_parameters_t *rfc_param = (wifi_rfc_dml_parameters_t *) get_ctrl_rfc_parameters();
@@ -4364,6 +4398,7 @@ void process_rsn_override_rfc(bool type)
 void process_send_action_frame_command(void *data, unsigned int len)
 {
     action_frame_params_t *params;
+    size_t frame_data_len;
 
     if (data == NULL) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d NUll data Pointer\n", __func__, __LINE__);
@@ -4376,6 +4411,19 @@ void process_send_action_frame_command(void *data, unsigned int len)
     }
 
     params = (action_frame_params_t *)data;
+    frame_data_len = (size_t)len - sizeof(action_frame_params_t);
+    if (params->frame_len > frame_data_len) {
+        wifi_util_info_print(WIFI_CTRL,
+            "%s:%d Invalid frame length %u for payload size %u (total=%u, header=%u)\r\n",
+            __func__, __LINE__, params->frame_len, frame_data_len, len, sizeof(action_frame_params_t));
+        return;
+    }
+
+    unsigned int max_vaps = getNumberRadios() * MAX_NUM_VAP_PER_RADIO;
+    if (params->ap_index >= max_vaps) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d Invalid ap_index %u (max %u)\n", __func__, __LINE__, params->ap_index, max_vaps);
+            return;
+    }
 
     if (wifi_sendActionFrameExt(params->ap_index, params->dest_addr, params->frequency,
             params->wait_time_ms, params->frame_data, params->frame_len)) {
