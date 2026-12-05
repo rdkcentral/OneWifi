@@ -250,6 +250,11 @@ webconfig_error_t decode_anqp_object(const cJSON *anqp, wifi_interworking_t *int
         strcpy((char*)next_pos, anqpParam->valuestring);
         next_pos += strlen(anqpParam->valuestring);
         anqpParam = cJSON_GetObjectItem(anqpEntry,"Name");
+        if (anqpParam == NULL || (cJSON_IsString(anqpParam) == false)) {
+            wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Invalid Venue name in ANQP entry\n", __func__, __LINE__);
+            cJSON_Delete(passPointStats);
+            return webconfig_error_decode;
+        }
         if(strlen(anqpParam->valuestring) > 255){
             wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Venue name cannot be more than 255. Discarding Configuration\n", __func__, __LINE__);
 	    cJSON_Delete(passPointStats);
@@ -444,6 +449,11 @@ webconfig_error_t decode_anqp_object(const cJSON *anqp, wifi_interworking_t *int
                     authBuf->length = 1;
                     authBuf->val[0] = subParam_1->valuedouble;
                 } else {
+                    if(subParam_1->valuestring == NULL){
+                        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Invalid AuthenticationParameter Value type. Expected string value. Discarding Configuration\n", __func__, __LINE__);
+                        cJSON_Delete(passPointStats);
+                        return webconfig_error_auth_param;
+                    }
                     authStrLen = strlen(subParam_1->valuestring);
                     if((authStrLen != 2) && (authStrLen != 14)){
                         wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Invalid EAP Value Length in NAIRealmANQPElement Data. Has to be 1 to 7 bytes Long. Discarding Configuration\n", __func__, __LINE__);
@@ -1717,7 +1727,11 @@ webconfig_error_t decode_vap_common_object(const cJSON *vap, wifi_vap_info_t *va
 
     // Bridge Name
     decode_param_allow_empty_string(vap, "BridgeName", param);
-    strncpy(vap_info->bridge_name, param->valuestring, WIFI_BRIDGE_NAME_LEN - 1);
+    if (param != NULL && param->valuestring != NULL) {
+        snprintf(vap_info->bridge_name, WIFI_BRIDGE_NAME_LEN, "%s", param->valuestring);
+    } else {
+        vap_info->bridge_name[0] = '\0';
+    }
 
     //Repurposed Bridge Name
     decode_param_allow_optional_string(vap, "RepurposedBridgeName", param);
@@ -1890,11 +1904,11 @@ webconfig_error_t decode_vap_common_object(const cJSON *vap, wifi_vap_info_t *va
         vap_info->u.bss_info.wps.methods = param->valuedouble;
         // WpsConfigPin
         decode_param_allow_empty_string(vap, "WpsConfigPin", param);
-        strcpy(vap_info->u.bss_info.wps.pin, param->valuestring);
+        snprintf(vap_info->u.bss_info.wps.pin, sizeof(vap_info->u.bss_info.wps.pin), "%s", param->valuestring);
     }
     // BeaconRateCtl
     decode_param_string(vap, "BeaconRateCtl", param);
-    strcpy(vap_info->u.bss_info.beaconRateCtl, param->valuestring);
+    snprintf(vap_info->u.bss_info.beaconRateCtl, sizeof(vap_info->u.bss_info.beaconRateCtl), "%s", param->valuestring);
 
     // connected_building_enabled params
     decode_param_allow_empty_bool(vap, "Connected_building_enabled", param, connected_value);
@@ -2802,6 +2816,9 @@ webconfig_error_t decode_radio_setup_object(const cJSON *obj_radio_setup, rdk_wi
     decode_param_array(obj_radio_setup, "VapMap", obj_array);
 
     vap_map->num_vaps = cJSON_GetArraySize(obj_array);
+    if (vap_map->num_vaps > MAX_NUM_VAP_PER_RADIO) {
+        return webconfig_error_decode;
+    }
     for (i = 0; i < vap_map->num_vaps; i++) {
         obj = cJSON_GetArrayItem(obj_array, i);
 
@@ -3050,7 +3067,7 @@ webconfig_error_t decode_radio_object(const cJSON *obj_radio, rdk_wifi_radio_t *
 
     // RadioName
     decode_param_string(obj_radio, "RadioName", param);
-    strcpy(radio->name, param->valuestring);
+    snprintf(radio->name, sizeof(radio->name), "%s", param->valuestring);
 
     // FreqBand
     decode_param_integer(obj_radio, "FreqBand", param);
