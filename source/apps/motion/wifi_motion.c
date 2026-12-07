@@ -203,6 +203,10 @@ static csi_session_t* csi_get_session(bool create, int csi_session_number) {
         return NULL;
     }
 
+    if (csi_queue == NULL) {
+        wifi_util_error_print(WIFI_APPS, "%s:%d NULL session queue, unable to create session %d\n", __func__, __LINE__, csi_session_number);
+        return NULL;
+    }
 
     csi = (csi_session_t *) malloc(sizeof(csi_session_t));
     if (csi == NULL) {
@@ -224,7 +228,12 @@ static csi_session_t* csi_get_session(bool create, int csi_session_number) {
         return NULL;
     }
 
-    queue_push(csi_queue, csi);
+    if (queue_push(csi_queue, csi) != 0) {
+        wifi_util_error_print(WIFI_APPS, "%s:%d Unable to queue session %d\n", __func__, __LINE__, csi_session_number);
+        free(csi);
+        return NULL;
+    }
+
     return csi;
 }
 
