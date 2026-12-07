@@ -1499,8 +1499,8 @@ static int webconfig_ignite_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_da
         return RETURN_ERR;
     }
     // Validate array bounds
-    if ((data == NULL) || (data->ignite_config == NULL)) {
-        wifi_util_error_print(WIFI_CTRL, "[%s %d] ignite_config array is NULL\n", __func__, __LINE__);
+    if ((data == NULL) ) {
+        wifi_util_error_print(WIFI_CTRL, "[%s %d] data is NULL\n", __func__, __LINE__);
         return RETURN_ERR;
     }
     for (UINT index = 0; index < getNumberRadios(); index++){
