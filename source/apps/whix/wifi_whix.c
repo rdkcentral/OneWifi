@@ -107,7 +107,22 @@ static whix_data_t *get_whix_data()
     return &wifi_app->data.u.whix;
 }
 
-static inline char *to_sta_key    (mac_addr_t mac, sta_key_t key)
+#define STA_VAP_KEY_LEN    STA_KEY_LEN+3
+typedef char sta_vap_key_t[STA_VAP_KEY_LEN];
+
+static inline char *to_sta_vap_key(mac_addr_t mac, sta_vap_key_t key, unsigned vap_index)
+{
+    if (vap_index >= MAX_VAP) {
+        wifi_util_error_print(WIFI_APPS, "%s:%d Invalid vapIndex:%u sta_vap_key might be truncated\n",
+            __func__, __LINE__, vap_index);
+    }
+
+    snprintf(key, STA_VAP_KEY_LEN, "%02x:%02x:%02x:%02x:%02x:%02x_%02u",
+            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], vap_index);
+    return (char *)key;
+}
+
+static inline char *to_sta_key(mac_addr_t mac, sta_vap_key_t key)
 {
     snprintf(key, STA_KEY_LEN, "%02x:%02x:%02x:%02x:%02x:%02x",
             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -817,12 +832,13 @@ void print_sta_client_telemetry_data(unsigned int num_devs, int vap_index, sta_d
 #define MAX_BUFF_SIZE BSS_MAX_NUM_STATIONS *CLIENT_TELEMETRY_PARAM_MAX_LEN
 
 #ifdef CONFIG_IEEE80211BE
-static void upload_mld_telemetry_data() {
+static void upload_mld_telemetry_data(wifi_app_t *app) {
     unsigned int mld_idx, index;
     rdk_wifi_vap_info_t *rdk_vap_info = NULL;
     wifi_vap_info_t *vap_info = NULL;
     char buff[MAX_BUFF_SIZE];
     char tmp[128];
+    sta_vap_key_t sta_key;
     apmld_map_t mld_map = {0};
     update_apmld_map(&mld_map);
 
@@ -866,6 +882,19 @@ static void upload_mld_telemetry_data() {
                         case 3: l3++; break;
                         default: break;
                     }
+                    to_sta_key(sta->dev_stats.cli_MACAddress, sta_key);
+                    wifi_mld_sta_info_t *mld_sta = (wifi_mld_sta_info_t *)hash_map_get(app->data.u.whix.mlo_clients_map, sta_key);
+                    if (mld_sta == NULL) {
+                        mld_sta = (wifi_mld_sta_info_t *)calloc(sizeof(wifi_mld_sta_info_t), 1);
+                        if (mld_sta == NULL) {
+                            wifi_util_error_print(WIFI_APPS, "%s:%d Error in allocating memory\n", __func__,
+                                __LINE__);
+                            pthread_mutex_unlock(rdk_vap_info->associated_devices_lock);
+                            return;
+                        }
+                        memcpy(mld_sta, &sta->mld_info, sizeof(wifi_mld_sta_info_t));
+                        hash_map_put(app->data.u.whix.mlo_clients_map, strdup(sta_key), mld_sta);
+                    }
                 }
                 sta = hash_map_get_next(rdk_vap_info->associated_devices_map, sta);
             }
@@ -896,7 +925,7 @@ static void upload_mld_telemetry_data() {
 int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigned int vap_index,
     sta_data_t *sta)
 {
-    sta_key_t sta_key;
+    sta_vap_key_t sta_key;
     char buff[MAX_BUFF_SIZE];
     char telemetryBuff[MAX_BUFF_SIZE];
     char tmp[128];
@@ -1304,7 +1333,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         memset(buff, 0, MAX_BUFF_SIZE);
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_BYTESSENTCLIENTS_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
-            to_sta_key(sta[i].sta_mac, sta_key);
+            to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
             dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
             if (dev_stats_last == NULL) {
                 dev_stats_last = (wifi_associated_dev3_t *)calloc(sizeof(wifi_associated_dev3_t),
@@ -1334,7 +1363,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_BYTESRECEIVEDCLIENTS_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1359,7 +1388,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_PACKETSSENTCLIENTS_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1392,7 +1421,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_PACKETSRECEIVEDCLIENTS_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1417,7 +1446,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_ERRORSSENT_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1450,7 +1479,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_RETRANSCOUNT_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1482,7 +1511,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_FAILEDRETRANSCOUNT_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1506,7 +1535,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_RETRYCOUNT_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1530,7 +1559,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_MULTIPLERETRYCOUNT_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1551,7 +1580,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
 
     if (stflag[vap_index]) {
         for (i = 0; i < num_devs; i++) {
-            to_sta_key(sta[i].sta_mac, sta_key);
+            to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
             dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
             if (dev_stats_last != NULL) {
                 memcpy(dev_stats_last, &sta[i].dev_stats, sizeof(wifi_associated_dev3_t));
@@ -1648,7 +1677,7 @@ void update_clientdiagdata(wifi_app_t *app, unsigned int num_devs, int vap_idx,
 #ifdef CONFIG_IEEE80211BE
     if (vap_idx == 0) {
         //update once per cycle
-        upload_mld_telemetry_data();
+        upload_mld_telemetry_data(app);
     }
 #endif
     upload_client_telemetry_data(app, num_devs, vap_idx, assoc_stats);
@@ -2343,11 +2372,25 @@ void radius_failover_and_fallback_marker(wifi_app_t *app, void *data)
 static void update_last_stats_map(wifi_app_t *app, void *data)
 {
     assoc_dev_data_t *assoc_data = (assoc_dev_data_t *)data;
-    mac_addr_str_t mac_str = { 0 };
+    sta_vap_key_t sta_key;
 
-    to_mac_str(assoc_data->dev_stats.cli_MACAddress, mac_str);
-
-    free(hash_map_remove(app->data.u.whix.last_stats_map, mac_str));
+#ifdef CONFIG_IEEE80211BE
+    to_sta_key(assoc_data->dev_stats.cli_MACAddress, sta_key);
+    wifi_mld_sta_info_t *mld_sta = (wifi_mld_sta_info_t *)hash_map_remove(
+        app->data.u.whix.mlo_clients_map, sta_key);
+    bool is_mlo_client = (mld_sta != NULL);
+    free(mld_sta);
+    if (is_mlo_client){
+        for (int vap = 0; vap < MAX_VAP; vap++) {
+            if (vap == assoc_data->ap_index)
+                continue; // Skip current vap - it will be remove at the end
+            to_sta_vap_key(assoc_data->dev_stats.cli_MACAddress, sta_key, vap);
+            free(hash_map_remove(app->data.u.whix.last_stats_map, sta_key));
+        }
+    }
+#endif
+    to_sta_vap_key(assoc_data->dev_stats.cli_MACAddress, sta_key, assoc_data->ap_index);
+    free(hash_map_remove(app->data.u.whix.last_stats_map, sta_key));
 }
 
 void handle_whix_hal_ind_event(wifi_app_t *app, wifi_event_t *event)
@@ -2464,6 +2507,13 @@ int whix_init(wifi_app_t *app, unsigned int create_flag)
         wifi_util_error_print(WIFI_APPS, "%s:%d Failed to create hash_map\n", __func__, __LINE__);
         return RETURN_ERR;
     }
+#ifdef CONFIG_IEEE80211BE
+    app->data.u.whix.mlo_clients_map = hash_map_create();
+    if (app->data.u.whix.mlo_clients_map == NULL) {
+        wifi_util_error_print(WIFI_APPS, "%s:%d Failed to create hash_map\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+#endif
     return RETURN_OK;
 }
 
@@ -2479,6 +2529,9 @@ int whix_deinit(wifi_app_t *app)
     }
 
     hash_map_destroy(app->data.u.whix.last_stats_map);
+#ifdef CONFIG_IEEE80211BE
+    hash_map_destroy(app->data.u.whix.mlo_clients_map);
+#endif
 
     return RETURN_OK;
 }
