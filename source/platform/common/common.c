@@ -23,9 +23,17 @@
 #include "misc.h"
 #include "ccsp.h"
 #include "wifi_mgr.h"
+#if defined(FEATURE_SUPPORT_RDKLOG)
+#include "ccsp_trace.h"
+#endif
 
 int platform_init(bus_handle_t *handle)
 {
+#if defined(FEATURE_SUPPORT_RDKLOG)
+    RDK_LOGGER_INIT();
+    wifi_util_dbg_print(WIFI_MGR,"%s:%d: RDK_LOGGER_INIT done!\n", __func__, __LINE__);
+#endif
+
     /* Initialize RBUS descriptor */
     bus_init(handle);
 
