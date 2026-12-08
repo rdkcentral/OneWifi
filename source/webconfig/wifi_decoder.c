@@ -3364,12 +3364,20 @@ webconfig_error_t decode_radio_object(const cJSON *obj_radio, rdk_wifi_radio_t *
     decode_param_integer(obj_radio, "DfsTimer", param);
     radio_info->DFSTimer = param->valuedouble;
 
-    decode_param_integer(obj_radio, "X_IPQ_COM_NPCAEnable", param);
-    radio_info->npca_enable = (BOOL)param->valuedouble;
+#ifdef CONFIG_IEEE80211BN
+    decode_param_bool(obj_radio, "X_IPQ_COM_NPCAEnable", param);
+    radio_info->npca_enable = cJSON_IsTrue(param);
     decode_param_integer(obj_radio, "X_IPQ_COM_NPCAChannel", param);
+    if (!(param->valuedouble >= 0 && param->valuedouble <= 255) || param->valuedouble != (UINT)param->valuedouble) {
+        return webconfig_error_decode;
+    }
     radio_info->npca_channel = (UINT)param->valuedouble;
     decode_param_integer(obj_radio, "X_IPQ_COM_NPCABitmap", param);
+    if (!(param->valuedouble >= 0 && param->valuedouble <= 65535) || param->valuedouble != (UINT)param->valuedouble) {
+        return webconfig_error_decode;
+    }
     radio_info->npca_bitmap = (UINT)param->valuedouble;
+#endif /* CONFIG_IEEE80211BN */
 
     // RadarDetected
     decode_param_string(obj_radio, "RadarDetected", param);

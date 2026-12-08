@@ -2148,10 +2148,12 @@ Radio_GetParamBoolValue
         return TRUE;
     }
 
+#ifdef CONFIG_IEEE80211BN
     if (AnscEqualString(ParamName, "X_IPQ_COM_NPCAEnable", TRUE)) {
         *pBool = pcfg->npca_enable;
         return TRUE;
     }
+#endif /* CONFIG_IEEE80211BN */
 
     /* CcspTraceWarning(("Unsupported parameter '%s'\n", ParamName)); */
     return FALSE;
@@ -2173,7 +2175,7 @@ Radio_GetParamBoolValue
 
     description:
 
-        This function is called to retrieve integer parameter value; 
+        This function is called to retrieve integer parameter value;
 
     argument:   ANSC_HANDLE                 hInsContext,
                 The instance handle;
@@ -2605,6 +2607,7 @@ Radio_GetParamUlongValue
         return TRUE;
     }
 
+#ifdef CONFIG_IEEE80211BN
     if (AnscEqualString(ParamName, "X_IPQ_COM_NPCAChannel", TRUE)) {
         *puLong = (ULONG)pcfg->npca_channel;
         return TRUE;
@@ -2613,6 +2616,7 @@ Radio_GetParamUlongValue
         *puLong = (ULONG)pcfg->npca_bitmap;
         return TRUE;
     }
+#endif /* CONFIG_IEEE80211BN */
 
     /* CcspTraceWarning(("Unsupported parameter '%s'\n", ParamName)); */
     return FALSE;
@@ -2622,7 +2626,7 @@ Radio_GetParamUlongValue
 
     caller:     owner of this object
 
-    prototype: 
+    prototype:
 
         ULONG
         Radio_GetParamStringValue
@@ -2635,7 +2639,7 @@ Radio_GetParamUlongValue
 
     description:
 
-        This function is called to retrieve string parameter value; 
+        This function is called to retrieve string parameter value;
 
     argument:   ANSC_HANDLE                 hInsContext,
                 The instance handle;
@@ -3395,21 +3399,22 @@ Radio_SetParamBoolValue
 #endif // defined(FEATURE_SUPPORT_ECOPOWERDOWN)
         return TRUE;
     }
+#ifdef CONFIG_IEEE80211BN
     if (AnscEqualString(ParamName, "X_IPQ_COM_NPCAEnable", TRUE)) {
-        if (wifiRadioOperParam->npca_enable == bValue)
-        {
+        if (wifiRadioOperParam->npca_enable == bValue) {
             return TRUE;
         }
         wifiRadioOperParam->npca_enable = bValue;
         if (!bValue) {
             wifiRadioOperParam->npca_channel = 0;
-            wifiRadioOperParam->npca_bitmap  = 0;
+            wifiRadioOperParam->npca_bitmap = 0;
         }
         is_radio_config_changed = TRUE;
-        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d: X_IPQ_COM_NPCAEnable=%d radio %d\n",
-            __FUNCTION__, __LINE__, bValue, instance_number);
+        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d: X_IPQ_COM_NPCAEnable=%d radio %d\n", __FUNCTION__, __LINE__, bValue,
+            instance_number);
         return TRUE;
     }
+#endif /* CONFIG_IEEE80211BN */
     return FALSE;
 }
 
@@ -4120,36 +4125,42 @@ Radio_SetParamUlongValue
 #endif //FEATURE_OFF_CHANNEL_SCAN_5G
     }
 
-    if (AnscEqualString(ParamName, "X_IPQ_COM_NPCAChannel", TRUE))
-    {
+#ifdef CONFIG_IEEE80211BN
+    if (AnscEqualString(ParamName, "X_IPQ_COM_NPCAChannel", TRUE)) {
         if (!wifiRadioOperParam->npca_enable) {
-            wifi_util_error_print(WIFI_DMCLI,
-                "%s:%d: NPCAChannel set rejected - NPCAEnable is false (radio %d)\n",
+            wifi_util_error_print(WIFI_DMCLI, "%s:%d: NPCAChannel set rejected - NPCAEnable is false (radio %d)\n",
                 __func__, __LINE__, instance_number);
             return FALSE;
         }
-        if (wifiRadioOperParam->npca_channel == (UINT)uValue) return TRUE;
+        if (uValue > 255) {
+            return FALSE;
+        }
+        if (wifiRadioOperParam->npca_channel == (UINT)uValue)
+            return TRUE;
         wifiRadioOperParam->npca_channel = (UINT)uValue;
         is_radio_config_changed = TRUE;
-        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d: X_IPQ_COM_NPCAChannel=%u radio %d\n",
-            __func__, __LINE__, wifiRadioOperParam->npca_channel, instance_number);
+        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d: X_IPQ_COM_NPCAChannel=%u radio %d\n", __func__, __LINE__,
+            wifiRadioOperParam->npca_channel, instance_number);
         return TRUE;
     }
-    if (AnscEqualString(ParamName, "X_IPQ_COM_NPCABitmap", TRUE))
-    {
+    if (AnscEqualString(ParamName, "X_IPQ_COM_NPCABitmap", TRUE)) {
         if (!wifiRadioOperParam->npca_enable) {
-            wifi_util_error_print(WIFI_DMCLI,
-                "%s:%d: NPCABitmap set rejected - NPCAEnable is false (radio %d)\n",
+            wifi_util_error_print(WIFI_DMCLI, "%s:%d: NPCABitmap set rejected - NPCAEnable is false (radio %d)\n",
                 __func__, __LINE__, instance_number);
             return FALSE;
         }
-        if (wifiRadioOperParam->npca_bitmap == (UINT)uValue) return TRUE;
+        if (uValue > 65535) {
+            return FALSE;
+        }
+        if (wifiRadioOperParam->npca_bitmap == (UINT)uValue)
+            return TRUE;
         wifiRadioOperParam->npca_bitmap = (UINT)uValue;
         is_radio_config_changed = TRUE;
-        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d: X_IPQ_COM_NPCABitmap=0x%x radio %d\n",
-            __func__, __LINE__, wifiRadioOperParam->npca_bitmap, instance_number);
+        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d: X_IPQ_COM_NPCABitmap=0x%x radio %d\n", __func__, __LINE__,
+            wifiRadioOperParam->npca_bitmap, instance_number);
         return TRUE;
     }
+#endif /* CONFIG_IEEE80211BN */
 
     return FALSE;
 }

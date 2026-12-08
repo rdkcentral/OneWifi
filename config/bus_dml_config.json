@@ -1257,11 +1257,11 @@
 										"writable": true
 									},
 									"X_IPQ_COM_NPCAChannel": {
-										"$ref": "#/definitions/uint32_t",
+										"$ref": "#/definitions/uint8_t",
 										"writable": true
 									},
 									"X_IPQ_COM_NPCABitmap": {
-										"$ref": "#/definitions/uint32_t",
+										"$ref": "#/definitions/uint16_t",
 										"writable": true
 									},
 									"X_RDKCENTRAL-COM_ChannelUtilThreshold": {

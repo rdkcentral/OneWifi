@@ -1,7 +1,7 @@
 {
   "name": "Wifi_Rdk_Database",
   "version": "1.00.058",
-  "cksum": "3991333633 61540",
+  "cksum": "1103832244 61670",
   "tables": {
     "Wifi_Device_Config": {
       "columns": {
@@ -1603,7 +1603,7 @@
         "npca_enable": {
           "type": {
             "key": {
-              "type": "integer"
+              "type": "boolean"
             },
             "min": 0,
             "max": 1
@@ -1612,7 +1612,9 @@
         "npca_channel": {
           "type": {
             "key": {
-              "type": "integer"
+              "type": "integer",
+              "minInteger": 0,
+              "maxInteger": 255
             },
             "min": 0,
             "max": 1
@@ -1621,7 +1623,9 @@
         "npca_bitmap": {
           "type": {
             "key": {
-              "type": "integer"
+              "type": "integer",
+              "minInteger": 0,
+              "maxInteger": 65535
             },
             "min": 0,
             "max": 1
