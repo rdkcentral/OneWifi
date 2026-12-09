@@ -2017,6 +2017,8 @@ static void meshStatusHandler(char *event_name, bus_data_prop_t *p_data, void *u
  * A single descriptor table drives GET/SET for all pillar fields so adding
  * a new WEI RFC parameter only requires one new table row.
  * ============================================================ */
+#define WEI_THRESHOLD_MAX 100
+
 #define WEI_FIELD(path, ftype, member) \
     { (path), (ftype), offsetof(wei_rfc_dml_parameters_t, member), sizeof(((wei_rfc_dml_parameters_t *)0)->member) }
 
@@ -2134,6 +2136,11 @@ static bus_error_t wei_set_param(char *event_name, raw_data_t *p_data, bus_user_
     case FIELD_UINT:
         if (p_data->data_type != bus_data_type_uint32) {
             wifi_util_error_print(WIFI_CTRL, "%s:%d %s expects uint32\n", __func__, __LINE__, event_name);
+            return bus_error_invalid_input;
+        }
+        if (strstr(event_name, ".Threshold") != NULL && p_data->raw_data.u32 > WEI_THRESHOLD_MAX) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d %s value %u exceeds max %d\n", __func__,
+                __LINE__, event_name, p_data->raw_data.u32, WEI_THRESHOLD_MAX);
             return bus_error_invalid_input;
         }
         upd.uval = p_data->raw_data.u32;
@@ -2944,7 +2951,8 @@ void bus_subscribe_events(wifi_ctrl_t *ctrl)
     }
 #endif
 
-    if (ctrl->hotspot_status_subscribed == false) {
+    /* PODs do not provide the gateway GRE hotspot parameter. */
+    if (ctrl->dev_type != dev_subtype_pod && ctrl->hotspot_status_subscribed == false) {
         bus_error_t rc = bus_desc->bus_event_subs_fn(&ctrl->handle, WIFI_HOTSPOT_STATUS,
             hotspotStatusHandler, NULL, 0);
         if (rc == bus_error_success || rc == bus_error_subscription_already_exist) {
