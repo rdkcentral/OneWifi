@@ -907,7 +907,8 @@ int start_wifi_services(void)
         wifi_util_info_print(WIFI_CTRL, "%s:%d start em_mode\n",__func__, __LINE__);
         for (unsigned int radio_index = 0; radio_index < getNumberRadios(); radio_index++) {
             start_radios(rdk_dev_mode_type_gw, radio_index);
-            start_extender_vaps(radio_index);
+            if (is_sta_enabled())
+                start_extender_vaps(radio_index);
         }
     } else if (ctrl->network_mode == rdk_dev_mode_type_em_colocated_node) {
         wifi_util_info_print(WIFI_CTRL, "%s:%d start em_colocated mode\n",__func__, __LINE__);
@@ -3555,6 +3556,11 @@ void update_mlo_rfc_enable(bool init)
     if (wifi_mgr == NULL) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d: Failed to get wifi_mgr object\n", __FUNCTION__,
             __LINE__);
+        return;
+    }
+
+    /* PODs do not expose the gateway MLO reporting parameters. */
+    if (is_devtype_pod()) {
         return;
     }
 
