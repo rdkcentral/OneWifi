@@ -3837,7 +3837,7 @@ int ap_status_code(int ap_index, char *src_mac, char *dest_mac, int type, int st
             break;
         }
         if (fail_event != wifi_event_hal_unknown_frame) {
-            wifi_util_info_print(WIFI_MON,
+            wifi_util_dbg_print(WIFI_MON,
                 "AUTH-ASSOC-CODE %s:%d ap_status_code -> WEI MAC=%s status=%d type=%d event=%d vap=%d\n",
                 __func__, __LINE__, dest_mac, status, type, (int)fail_event, ap_index);
             wifi_ctrl_t *ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
@@ -4236,10 +4236,6 @@ int device_disassociated(int ap_index, char *src_mac, char *dest_mac, int type, 
             __LINE__, sta_mac, ap_index);
         return 0;
     }
-    if (is_sta_active == false) {
-        wifi_util_info_print(WIFI_MON,"%s:%d: sta[%s] auth-failure reason=%d on ap:[%d] (never active) — forwarding disassoc for GettingConnected\r\n",
-            __func__, __LINE__, sta_mac, reason, ap_index);
-    }
 
     memset(&assoc_data, 0, sizeof(assoc_dev_data_t));
     assoc_data.dev_stats.cli_MACAddress[0] = mac_addr[0]; assoc_data.dev_stats.cli_MACAddress[1] = mac_addr[1];
@@ -4370,7 +4366,7 @@ int radius_eap_failure_callback(unsigned int apIndex, mac_address_t mac_addr, in
         norm_reason != WIFI_EAP_SUCCESS_STATUS) {
         mac_addr_str_t eap_mac_str;
         to_mac_str(mac_addr, eap_mac_str);
-        wifi_util_info_print(WIFI_MON,
+        wifi_util_dbg_print(WIFI_MON,
             "AUTH-ASSOC-CODE %s:%d radius_eap_failure -> WEI MAC=%s raw=%d norm=%d event=%d vap=%d\n",
             __func__, __LINE__, eap_mac_str, reason, norm_reason,
             (int)wifi_event_hal_eap_status_code, apIndex);
@@ -4608,10 +4604,6 @@ int device_deauthenticated(int ap_index, char *src_mac, char *dest_mac, int type
         wifi_util_dbg_print(WIFI_MON, "%s:%d: sta[%s] not connected with ap:[%d]\r\n", __func__,
             __LINE__, sta_mac, ap_index);
         return 0;
-    }
-    if (is_sta_active == false) {
-        wifi_util_info_print(WIFI_MON,"%s:%d: sta[%s] auth-failure reason=%d on ap:[%d] (never active) — forwarding disassoc for GettingConnected\r\n",
-            __func__, __LINE__, sta_mac, reason, ap_index);
     }
 
     memset(&assoc_data, 0, sizeof(assoc_dev_data_t));
