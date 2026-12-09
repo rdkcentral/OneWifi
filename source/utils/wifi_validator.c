@@ -2182,6 +2182,22 @@ int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radi
         validate_param_integer(wifi, "DfsTimer", param);
         wifi_radio_info->DFSTimer = param->valuedouble;
 
+#ifdef CONFIG_IEEE80211BN
+        validate_param_bool(wifi, "X_IPQ_COM_NPCAEnable", param);
+        wifi_radio_info->npca_enable = cJSON_IsTrue(param);
+        validate_param_integer(wifi, "X_IPQ_COM_NPCAChannel", param);
+        if (!(param->valuedouble >= 0 && param->valuedouble <= 255) || param->valuedouble != (UINT)param->valuedouble) {
+            return RETURN_ERR;
+        }
+        wifi_radio_info->npca_channel = (UINT)param->valuedouble;
+        validate_param_integer(wifi, "X_IPQ_COM_NPCABitmap", param);
+        if (!(param->valuedouble >= 0 && param->valuedouble <= 65535) ||
+            param->valuedouble != (UINT)param->valuedouble) {
+            return RETURN_ERR;
+        }
+        wifi_radio_info->npca_bitmap = (UINT)param->valuedouble;
+#endif /* CONFIG_IEEE80211BN */
+
         //RadarDetected
         validate_param_string(wifi, "RadarDetected", param);
         snprintf(wifi_radio_info->radarDetected, sizeof(wifi_radio_info->radarDetected), "%s",
