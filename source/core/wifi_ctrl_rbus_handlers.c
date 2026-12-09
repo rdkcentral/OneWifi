@@ -859,6 +859,7 @@ int webconfig_bus_apply_for_dml_thread_update(wifi_ctrl_t *ctrl,
     memset(&rdata, 0, sizeof(raw_data_t));
     rdata.data_type = bus_data_type_string;
     rdata.raw_data.bytes = (void *)data->raw;
+    rdata.raw_data_len = strlen(data->raw) + 1;
 
     rc = get_bus_descriptor()->bus_event_publish_fn(&ctrl->handle, WIFI_WEBCONFIG_INIT_DML_DATA,
         &rdata);
@@ -878,6 +879,7 @@ int webconfig_bus_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_encoded_data_t *data
     memset(&rdata, 0, sizeof(raw_data_t));
     rdata.data_type = bus_data_type_string;
     rdata.raw_data.bytes = (void *)data->raw;
+    rdata.raw_data_len = strlen(data->raw) + 1;
 
     wifi_util_dbg_print(WIFI_CTRL, "%s:%d:bus_event_publish_fn WIFI_WEBCONFIG_DOC_DATA_NORTH initiated\n", __func__,
             __LINE__);
@@ -971,7 +973,8 @@ bus_error_t webconfig_init_data_get_subdoc(char *event_name, raw_data_t *p_data,
         return bus_error_out_of_resources;
     }
     
-    if (ctrl->network_mode == rdk_dev_mode_type_gw) {
+    if (ctrl->network_mode == rdk_dev_mode_type_gw ||
+        ctrl->network_mode == rdk_dev_mode_type_em_colocated_node) {
         if ((sync_retries < MAX_ACSD_SYNC_TIME_WAIT)) {
             if ((is_acs_channel_updated(num_of_radios) == false) ||
                 (check_wifi_radio_sched_timeout_active_status(ctrl) == true)) {
@@ -1028,7 +1031,8 @@ bus_error_t webconfig_init_data_get_subdoc(char *event_name, raw_data_t *p_data,
         p_data->raw_data_len = str_size;
 
         webconfig_data_free(data);
-    } else if (ctrl->network_mode == rdk_dev_mode_type_ext) {
+    } else if (ctrl->network_mode == rdk_dev_mode_type_ext ||
+        ctrl->network_mode == rdk_dev_mode_type_em_node) {
         if (check_wifi_radio_sched_timeout_active_status(ctrl) == true) {
             wifi_util_dbg_print(WIFI_CTRL, "%s wifidb and cache are not synced!\n", __FUNCTION__);
             free(data);
@@ -1246,6 +1250,11 @@ bus_error_t publish_endpoint_status(wifi_ctrl_t *ctrl, int connection_status)
     memset(&data, 0, sizeof(raw_data_t));
     data.data_type = bus_data_type_string;
     data.raw_data.bytes = malloc(MAX_STATUS_LEN);
+    if (data.raw_data.bytes == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: Failed to allocate memory\n",
+                          __func__, __LINE__);
+        return bus_error_out_of_resources;
+    }
     data.raw_data_len = MAX_STATUS_LEN;
     memset(data.raw_data.bytes, '\0', MAX_STATUS_LEN);
     if (connection_status == 2) { // connected state
@@ -1258,7 +1267,6 @@ bus_error_t publish_endpoint_status(wifi_ctrl_t *ctrl, int connection_status)
     if (rc != bus_error_success) {
         wifi_util_dbg_print(WIFI_CTRL, "%s:%d: bus_event_publish_fn(): Event failed\n", __func__,
             __LINE__);
-        return rc;
     }
     if (data.raw_data.bytes) {
         free(data.raw_data.bytes);
@@ -1656,10 +1664,10 @@ bus_error_t hotspot_event_handler(char* eventName, bus_event_sub_action_t action
 int wifiapi_result_publish(void)
 {
     bus_error_t rc;
-    int len;
     bus_error_t status = bus_error_success;
-    char data[128];
-    raw_data_t rdata;
+    /* Init with default string for case when wifiapi.result is NULL */
+    char data[] = "Result is not available";
+    raw_data_t rdata = {0};
 
     wifi_ctrl_t *ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
     if (ctrl == NULL) {
@@ -1669,23 +1677,20 @@ int wifiapi_result_publish(void)
     }
 
     if (ctrl->wifiapi.result == NULL) {
-        len = strlen("Result not avaiable");
-        strncpy(data, "Result not avaiable", len);
+        rdata.raw_data.bytes = data;
+        rdata.raw_data_len = strlen(data);
     } else {
-        len = strlen(ctrl->wifiapi.result);
-        strncpy(data, ctrl->wifiapi.result, len);
+        rdata.raw_data.bytes = ctrl->wifiapi.result;
+        rdata.raw_data_len = strlen(ctrl->wifiapi.result);
     }
 
-    memset(&rdata, 0, sizeof(raw_data_t));
     rdata.data_type = bus_data_type_string;
-    rdata.raw_data.bytes = (void *)data;
-    rdata.raw_data_len = len;
 
     rc = get_bus_descriptor()->bus_event_publish_fn(&ctrl->handle, WIFI_BUS_WIFIAPI_RESULT, &rdata);
 
     if (rc != bus_error_success) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d bus_event_publish_fn %s failed: %d\n", __func__,
-            WIFI_BUS_WIFIAPI_RESULT, __LINE__, rc);
+            __LINE__, WIFI_BUS_WIFIAPI_RESULT, rc);
     }
     return rc;
 }
@@ -3418,7 +3423,8 @@ bus_error_t get_sta_attribs(char *name, raw_data_t *p_data, bus_user_data_t *use
 
     } else if (strcmp(extension, "InterfaceName") == 0) {
         l_interface_name = get_interface_name_for_vap_index(vap_index, &mgr->hal_cap.wifi_prop);
-
+        if(l_interface_name == NULL)
+            return bus_error_invalid_operation;
         uint32_t bytes_size = (strlen(*l_interface_name) + 1);
         p_data->data_type = bus_data_type_string;
         p_data->raw_data.bytes = malloc(bytes_size);
@@ -4467,6 +4473,7 @@ bus_error_t get_client_assoc_request_multi(char const* methodName, bus_data_prop
     char vapname[32] = { 0 };
     bm_client_assoc_req mac_addr;
     wifi_platform_property_t *prop = NULL;
+    wifi_monitor_t *mon_data = get_wifi_monitor();
 
     unsigned char *pTmp;
 
@@ -4490,6 +4497,7 @@ bus_error_t get_client_assoc_request_multi(char const* methodName, bus_data_prop
     wifi_util_dbg_print(WIFI_CTRL, "%s:%d %s,%svap_index:%d\r\n", __func__, __LINE__,
         mac_addr.mac_addr, mac_addr.if_name, vap_index);
     if (sta_map != NULL) {
+        pthread_mutex_lock(&mon_data->data_lock);
         sta = (sta_data_t *)hash_map_get(sta_map, mac_addr.mac_addr);
     } else {
         wifi_util_info_print(WIFI_CTRL, "%s:%d , sta_map is null  \n", __func__, __LINE__);
@@ -4501,15 +4509,18 @@ bus_error_t get_client_assoc_request_multi(char const* methodName, bus_data_prop
                 "%s:%d bus_namespace_publish event:%s for vap_index:%d\r\n", __func__, __LINE__,
                 ACCESSPOINT_ASSOC_REQ_EVENT, vap_index);
             memcpy(&tmp_data, &sta->assoc_frame_data.msg_data, sizeof(frame_data_t));
+            pthread_mutex_unlock(&mon_data->data_lock);
             l_data = &tmp_data;
         } else {
             wifi_util_info_print(WIFI_CTRL,
                 "%s:%d assoc req frame not found for vap_index:%d: sta_mac:%s time:%ld\r\n",
                 __func__, __LINE__, vap_index, mac_addr.mac_addr,
                 sta->assoc_frame_data.frame_timestamp);
+            pthread_mutex_unlock(&mon_data->data_lock);
             return bus_error_invalid_input;
         }
     } else {
+        pthread_mutex_unlock(&mon_data->data_lock);
         wifi_util_info_print(WIFI_CTRL, "%s:%d , sta is null  \n", __func__, __LINE__);
         return bus_error_invalid_input;
     }
@@ -4699,13 +4710,95 @@ void register_endpoint_components(wifi_ctrl_t *ctrl)
      return;
 }
 
+bus_error_t get_NaSta(char const* methodName, bus_data_prop_t *inParams,
+    bus_data_prop_t *outParams, void *asyncHandle)
+{
+    (void)asyncHandle;
+    unsigned vap_idx;
+    char *json_str = NULL;
+    char *enriched_str = NULL;
+    cJSON *json = NULL;
+    int ret;
+
+    if (methodName == NULL || inParams == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d Invalid input parameters\r\n", __func__, __LINE__);
+        return bus_error_invalid_input;
+    }
+
+    if (inParams->value.data_type != bus_data_type_string || inParams->value.raw_data.bytes == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d Invalid input data type:0x%x\r\n",
+            __func__, __LINE__, inParams->value.data_type);
+        return bus_error_invalid_input;
+    }
+
+    ret = sscanf(methodName, "Device.WiFi.AccessPoint.%u.X_RDKCENTRAL-COM_GetNaSta", &vap_idx);
+    if (ret != 1 || vap_idx < 1 || vap_idx > MAX_VAP) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d Invalid vap index %u\r\n", __func__, __LINE__, vap_idx);
+        return bus_error_destination_not_found;
+    }
+
+    json_str = (char *)inParams->value.raw_data.bytes;
+
+    /* Parse the incoming JSON and inject vap_index (0-based) */
+    json = cJSON_Parse(json_str);
+    if (json == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d Failed to parse JSON input\r\n", __func__, __LINE__);
+        return bus_error_invalid_input;
+    }
+    /* VapIndex comes from methodName only; drop any caller-supplied copy, since
+       the decoder reads the first match. */
+    while (cJSON_HasObjectItem(json, "VapIndex")) {
+        cJSON_DeleteItemFromObject(json, "VapIndex");
+    }
+    cJSON_AddNumberToObject(json, "VapIndex", vap_idx - 1);
+    enriched_str = cJSON_PrintUnformatted(json);
+    cJSON_Delete(json);
+
+    if (enriched_str == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d Failed to serialize JSON\r\n", __func__, __LINE__);
+        return bus_error_out_of_resources;
+    }
+
+    wifi_util_info_print(WIFI_CTRL, "%s:%d NaSta query for vap %u, pushing to ctrl queue\r\n",
+        __func__, __LINE__, vap_idx);
+
+    if (push_event_to_ctrl_queue(enriched_str, (strlen(enriched_str) + 1),
+        wifi_event_type_webconfig, wifi_event_webconfig_set_data_nasta, NULL) != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d Failed to push NaSta query to ctrl queue\r\n", __func__, __LINE__);
+        cJSON_free(enriched_str);
+        return bus_error_out_of_resources;
+    }
+
+    cJSON_free(enriched_str);
+    enriched_str = NULL;
+
+    /* Return an ack so the synchronous RBUS invoke succeeds;
+       the actual NaSta response is published asynchronously via
+       Device.WiFi.EM.NaStaResponse event. */
+    if (outParams != NULL) {
+        char *ack = strdup("{\"Status\":\"Accepted\"}");
+        if (ack == NULL) {
+            return bus_error_out_of_resources;
+        }
+
+        outParams->value.data_type = bus_data_type_string;
+        outParams->value.raw_data.bytes = ack;
+        outParams->value.raw_data_len = strlen(ack) + 1;
+        outParams->is_data_set = true;
+        outParams->status = bus_error_success;
+        outParams->ref_count = 1;
+        outParams->next_data = NULL;
+    }
+
+    return bus_error_success;
+}
 
 void bus_register_handlers(wifi_ctrl_t *ctrl)
 {
     int rc = bus_error_success;
     char *component_name = "WifiCtrl";
     int num_of_radio = getNumberRadios();
-    int num_of_vaps = getTotalNumberVAPs(NULL);
+    int num_of_vaps = getTotalNumberVAPs();
     int num_elements;
     bus_data_element_t dataElements[] = {
                                 { WIFI_WEBCONFIG_DOC_DATA_SOUTH, bus_element_type_method,
@@ -4867,6 +4960,12 @@ void bus_register_handlers(wifi_ctrl_t *ctrl)
                                 { WIFI_CSA_BEACON_FRAME_RECEIVED, bus_element_type_event,
                                     { NULL, NULL, NULL, NULL, eventSubHandler, NULL}, high_speed, ZERO_TABLE,
                                     { bus_data_type_bytes, false, 0, 0, 0, NULL } },
+                                { WIFI_ACCESSPOINT_GET_NASTA, bus_element_type_method,
+                                    { NULL, NULL, NULL, NULL, NULL, get_NaSta }, slow_speed, ZERO_TABLE,
+                                    { bus_data_type_string, true, 0, 0, 0, NULL } },
+                                { WIFI_NASTA_RESPONSE_EVENT, bus_element_type_event,
+                                    { NULL, NULL, NULL, NULL, eventSubHandler, NULL }, slow_speed, ZERO_TABLE,
+                                    { bus_data_type_string, false, 0, 0, 0, NULL } },
     };
 
     rc = get_bus_descriptor()->bus_open_fn(&ctrl->handle, component_name);

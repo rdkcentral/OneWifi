@@ -218,6 +218,9 @@ bus_error_t convert_rbus_to_bus_error_code(rbusError_t rbus_error)
         case RBUS_ERROR_DIRECT_CON_NOT_EXIST:
             bus_error = bus_error_direct_con_not_exist;
         break;
+        case RBUS_ERROR_NOT_WRITABLE:
+            bus_error = bus_error_not_writable;
+        break;
         default:
             bus_error = bus_error_general;
             wifi_util_error_print(WIFI_BUS, "%s:%d unsupported rbus error code:%02x\r\n", __func__, __LINE__, rbus_error);
@@ -312,6 +315,9 @@ rbusError_t convert_bus_to_rbus_error_code(bus_error_t bus_error)
         break;
         case bus_error_direct_con_not_exist:
             rbus_error = RBUS_ERROR_DIRECT_CON_NOT_EXIST;
+        break;
+        case bus_error_not_writable:
+            rbus_error = RBUS_ERROR_NOT_WRITABLE;
         break;
         default:
             rbus_error = RBUS_ERROR_BUS_ERROR;
@@ -475,6 +481,15 @@ void free_raw_data_struct(raw_data_t *p_data)
             __LINE__, p_data->data_type, p_data->raw_data.bytes);
         free(p_data->raw_data.bytes);
         p_data->raw_data.bytes = NULL;
+    } else if (p_data->data_type == bus_data_type_property && p_data->raw_data.bytes != NULL) {
+        bus_data_prop_t *current, *data_prop = (bus_data_prop_t *)p_data->raw_data.bytes;
+        while (data_prop != NULL) {
+            current = data_prop;
+            data_prop = data_prop->next_data;
+            free_raw_data_struct(&current->value);
+            free(current);
+        }
+        p_data->raw_data.bytes = NULL;
     }
 }
 
@@ -553,15 +568,53 @@ bus_error_t set_rbus_property_data(char *event_name, rbusProperty_t property, ra
         case bus_data_type_uint32:
             rbusValue_SetUInt32(value, bus_data->raw_data.u32);
         break;
-		case bus_data_type_uint8:
-		    rbusValue_SetUInt8(value, bus_data->raw_data.u8);
-		break;
+        case bus_data_type_uint8:
+            rbusValue_SetUInt8(value, bus_data->raw_data.u8);
+        break;
+        case bus_data_type_uint16:
+            rbusValue_SetUInt16(value, bus_data->raw_data.u16);
+        break;
         case bus_data_type_int32:
             rbusValue_SetInt32(value, bus_data->raw_data.i32);
         break;
         case bus_data_type_boolean:
             rbusValue_SetBoolean(value, bus_data->raw_data.b);
         break;
+        case bus_data_type_property: {
+            bus_data_prop_t *data_prop = (bus_data_prop_t *)bus_data->raw_data.bytes;
+            while (data_prop != NULL) {
+                raw_data_t *prop_value = &data_prop->value;
+                switch (prop_value->data_type) {
+                    case bus_data_type_boolean:
+                        rbusProperty_AppendBoolean(property, data_prop->name, prop_value->raw_data.b);
+                        break;
+                    case bus_data_type_bytes:
+                        rbusProperty_AppendBytes(property, data_prop->name,
+                            (uint8_t *)prop_value->raw_data.bytes, prop_value->raw_data_len);
+                        break;
+                    case bus_data_type_int32:
+                        rbusProperty_AppendInt32(property, data_prop->name, prop_value->raw_data.i32);
+                        break;
+                    case bus_data_type_string:
+                        rbusProperty_AppendString(property, data_prop->name, (char *)prop_value->raw_data.bytes);
+                        break;
+                    case bus_data_type_uint32:
+                        rbusProperty_AppendUInt32(property, data_prop->name, prop_value->raw_data.u32);
+                        break;
+                    case bus_data_type_uint8:
+                        rbusProperty_AppendUInt8(property, data_prop->name, prop_value->raw_data.u8);
+                        break;
+                    case bus_data_type_uint16:
+                        rbusProperty_AppendUInt16(property, data_prop->name, prop_value->raw_data.u16);
+                        break;
+                    default:
+                        wifi_util_error_print(WIFI_BUS,"%s Rbus:%s value type not supported =%d\n",
+                            __FUNCTION__, event_name, prop_value->data_type);
+                        break;
+                }
+                data_prop = data_prop->next_data;
+            }
+        } break;
         case bus_data_type_object:
             wifi_util_error_print(WIFI_BUS,"%s Rbus:%s value type not supported =%d\n",__FUNCTION__, event_name, bus_data->data_type);
         break;
@@ -664,6 +717,10 @@ static bus_error_t rbus_value_to_bus_prop(bus_data_prop_t *bus_data, const char 
             prop->value.raw_data.u32 = rbusValue_GetUInt32(value);
             prop->value.raw_data_len = sizeof(uint32_t);
             break;
+        case RBUS_UINT64:
+            prop->value.raw_data.u64 = rbusValue_GetUInt64(value);
+            prop->value.raw_data_len = sizeof(uint64_t);
+            break;
         default:
             rc = bus_error_invalid_input;
             goto cleanup;
@@ -690,6 +747,50 @@ cleanup:
     return rc;
 }
 
+// Flatten an rbus object tree into bus data properties; child object
+// properties get the object path as a dotted prefix ("Class.1.OpClass").
+static bus_error_t rbus_object_tree_to_bus_props(rbusObject_t obj, const char *prefix,
+    bus_data_prop_t *bus_data)
+{
+    bus_error_t rc = bus_error_success;
+
+    for (rbusProperty_t prop = rbusObject_GetProperties(obj); prop && rc == bus_error_success;
+         prop = rbusProperty_GetNext(prop)) {
+        const char *prop_name = rbusProperty_GetName(prop);
+        rbusValue_t prop_val = rbusProperty_GetValue(prop);
+        if (prop_name == NULL || prop_val == NULL) {
+            return bus_error_invalid_input;
+        }
+        if (prefix != NULL) {
+            char full_name[BUS_MAX_NAME_LENGTH];
+            int name_len = snprintf(full_name, sizeof(full_name), "%s.%s", prefix, prop_name);
+            if (name_len < 0 || name_len >= (int)sizeof(full_name)) {
+                return bus_error_invalid_input;
+            }
+            rc = rbus_value_to_bus_prop(bus_data, full_name, prop_val);
+        } else {
+            rc = rbus_value_to_bus_prop(bus_data, prop_name, prop_val);
+        }
+    }
+
+    for (rbusObject_t child = rbusObject_GetChildren(obj); child && rc == bus_error_success;
+         child = rbusObject_GetNext(child)) {
+        const char *child_name = rbusObject_GetName(child);
+        char child_prefix[BUS_MAX_NAME_LENGTH];
+        if (child_name == NULL) {
+            return bus_error_invalid_input;
+        }
+        int prefix_len = snprintf(child_prefix, sizeof(child_prefix), "%s%s%s",
+            (prefix != NULL) ? prefix : "", (prefix != NULL) ? "." : "", child_name);
+        if (prefix_len < 0 || prefix_len >= (int)sizeof(child_prefix)) {
+            return bus_error_invalid_input;
+        }
+        rc = rbus_object_tree_to_bus_props(child, child_prefix, bus_data);
+    }
+
+    return rc;
+}
+
 // get rbus object data from rbus
 static bus_error_t get_rbus_object_data(char *name, rbusObject_t inParams, bus_data_prop_t *bus_data)
 {
@@ -701,26 +802,8 @@ static bus_error_t get_rbus_object_data(char *name, rbusObject_t inParams, bus_d
     bus_error_t rc = bus_error_success;
     rbusProperty_t prop_head = rbusObject_GetProperties(inParams);
 
-    if (prop_head != NULL) {
-        for (rbusProperty_t prop = prop_head; prop && rc == bus_error_success; prop = rbusProperty_GetNext(prop)) {
-            const char *prop_name = rbusProperty_GetName(prop);
-            if (prop_name == NULL) {
-                rc = bus_error_invalid_input;
-                break;
-            }
-
-            rbusValue_t prop_val = rbusProperty_GetValue(prop);
-            if (prop_val == NULL) {
-                rc = bus_error_invalid_input;
-                break;
-            }
-
-            rc = rbus_value_to_bus_prop(bus_data, prop_name, prop_val);
-            if (rc != bus_error_success) {
-                break;
-            }
-        }
-
+    if (prop_head != NULL || rbusObject_GetChildren(inParams) != NULL) {
+        rc = rbus_object_tree_to_bus_props(inParams, NULL, bus_data);
         if (rc != bus_error_success) {
             bus_release_data_prop(bus_data, NULL);
             wifi_util_error_print(WIFI_BUS, "%s:%d rbus property parse failed for %s\n",
@@ -774,6 +857,9 @@ static bus_error_t set_rbus_object_data(char *name, rbusObject_t outParams, bus_
                 break;
             case bus_data_type_uint32:
                 rbusValue_SetUInt32(v, prop->value.raw_data.u32);
+                break;
+            case bus_data_type_uint64:
+                rbusValue_SetUInt64(v, prop->value.raw_data.u64);
                 break;
             case bus_data_type_boolean:
                 rbusValue_SetBoolean(v, prop->value.raw_data.b);
@@ -893,6 +979,12 @@ rbusError_t rbus_set_handler(rbusHandle_t handle, rbusProperty_t property, rbusS
                     __LINE__, ret, event_name);
             }
         }
+    } else {
+        /* Handler not mapped yet (startup window): the payload is not delivered,
+         * so do not report success. */
+        wifi_util_error_print(WIFI_BUS,"%s:%d rbus event:%s set handler not registered yet, rejecting set\n",
+            __func__, __LINE__, event_name);
+        ret = bus_error_not_writable;
     }
 
     return convert_bus_to_rbus_error_code(ret);
@@ -1278,7 +1370,18 @@ static bus_error_t bus_set(bus_handle_t *handle, char const *name, raw_data_t *d
 
 void bus_data_free(raw_data_t *data)
 {
-    if ((data->raw_data.bytes) &&
+    if (data->data_type == bus_data_type_property && data->raw_data.bytes != NULL) {
+        /* the caller owns the head of the list, the appended nodes are released here */
+        bus_data_prop_t *head = (bus_data_prop_t *)data->raw_data.bytes, *cur, *next;
+        for (cur = head->next_data; cur != NULL; cur = next) {
+            next = cur->next_data;
+            free_raw_data_struct(&cur->value);
+            free(cur);
+        }
+        free_raw_data_struct(&head->value);
+        head->next_data = NULL;
+        head->is_data_set = false;
+    } else if ((data->raw_data.bytes) &&
         (data->data_type == bus_data_type_bytes || data->data_type == bus_data_type_string)) {
         free(data->raw_data.bytes);
     }
@@ -1371,9 +1474,22 @@ static bus_error_t bus_event_publish(bus_handle_t *handle, char const *name, raw
 
     rbusValue_Init(&value);
     rbusObject_Init(&rdata, NULL);
-    rbusObject_SetValue(rdata, name, value);
+    if (data->data_type != bus_data_type_property) {
+        rbusObject_SetValue(rdata, name, value);
+    }
 
     switch (data->data_type) {
+    case bus_data_type_property:
+        /* one rbus property per event argument */
+        if (set_rbus_object_data((char *)name, rdata, (bus_data_prop_t *)data->raw_data.bytes) !=
+            bus_error_success) {
+            wifi_util_error_print(WIFI_BUS, "%s:%d: bus: Invalid property list for name:%s.\n",
+                __func__, __LINE__, name);
+            rbusValue_Release(value);
+            rbusObject_Release(rdata);
+            return bus_error_invalid_input;
+        }
+        break;
     case bus_data_type_boolean:
         rbusValue_SetBoolean(value, data->raw_data.b);
         data->data_type = bus_data_type_boolean;
@@ -1487,7 +1603,7 @@ bus_error_t bus_unreg_data_elements(bus_handle_t *handle, uint32_t num_of_elemen
 
     rbus_dataElements = calloc(1, num_of_element * sizeof(rbusDataElement_t));
     if (rbus_dataElements == NULL) {
-        wifi_util_error_print(WIFI_BUS, "%s:%d bus: bus_reg_data_elements() calloc is failed\n",
+        wifi_util_error_print(WIFI_BUS, "%s:%d bus: bus_unreg_data_elements() calloc is failed\n",
             __func__, __LINE__);
         return bus_error_out_of_resources;
     }
@@ -1599,6 +1715,8 @@ bus_error_t bus_method_invoke(bus_handle_t *handle, void *paramName, char *event
     rbusObject_Init(&inParams, NULL);
     rbusValue_Init(&value);
 
+    wifi_util_info_print(WIFI_BUS, "%s:%d: rbus: rbus_method_invoke() is called for event:%s, paramName:%s\n",
+        __func__, __LINE__, event, (char *)paramName);
     if ((input_bus_data == BUS_METHOD_SET) || (input_bus_data == BUS_METHOD_SET_GET)) {
         if (input_data->data_type == bus_data_type_string) {
             if (false ==
@@ -1618,12 +1736,13 @@ bus_error_t bus_method_invoke(bus_handle_t *handle, void *paramName, char *event
 
     rbusProperty_Init(&prop, paramName, value);
     rbusObject_SetProperty(inParams, prop);
-    rbusProperty_Release(prop);
 
     rc = rbusMethod_Invoke(p_rbus_handle, event, inParams, &outParams);
     if (inParams) {
         rbusObject_Release(inParams);
     }
+    rbusProperty_Release(prop);
+    rbusValue_Release(value);
 
     if (outParams == NULL) {
         wifi_util_error_print(WIFI_BUS, "%s %d Out param is NULL\n", __func__, __LINE__);
@@ -1683,7 +1802,9 @@ bus_error_t bus_method_invoke(bus_handle_t *handle, void *paramName, char *event
         }
         memcpy(output_data->raw_data.bytes, ptr, len);
     }
-    rbusValue_Release(value);
+    if (outParams) {
+        rbusObject_Release(outParams);
+    }
     return convert_rbus_to_bus_error_code(rc);
 }
 

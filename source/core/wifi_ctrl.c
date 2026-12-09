@@ -25,12 +25,14 @@
 #include "wifi_ctrl.h"
 #include "wifi_mgr.h"
 #include "wifi_util.h"
+#include "wifi_monitor.h"
 #include "scheduler.h"
 #include <errno.h>
 #include <unistd.h>
 #include <pthread.h>
 #include "ieee80211.h"
 #include "misc.h"
+#include "util.h"
 #ifdef CMWIFI_RDKB
 #define FILE_SYSTEM_UPTIME         "/var/systemUptime.txt"
 #else
@@ -38,6 +40,7 @@
 #endif
 #define ONEWIFI_FR_FLAG  "/nvram/wifi/onewifi_factory_reset_flag"
 #include "run_qmgr.h"
+#define EASYMESH_OFF_FLAG "/nvram/rdkb_user_easymesh_off"
 
 #if defined(CONFIG_IEEE80211BE) && !defined(CONFIG_GENERIC_MLO)
 #define MLO_RFC_NOTIFY_PARAM_COUNT 2
@@ -210,16 +213,23 @@ unsigned int selfheal_event_publish_time(void)
      return atoi(buff) ? atoi(buff) : 1;
 }
 
-int reboot_device(wifi_ctrl_t *ctrl)
+int reboot_device(void* arg)
 {
+    wifi_ctrl_t *ctrl = (wifi_ctrl_t *)arg;
     bus_error_t rc;
 
+    if (ctrl == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: NULL Pointer\n", __func__, __LINE__);
+        return TIMER_TASK_ERROR;
+    }
+    wifi_util_dbg_print(WIFI_WEBCONFIG,
+        "%s : Setting the reboot reason as ECO Mode Reboot and rebooting the device\n", __FUNCTION__);
     rc = get_bus_descriptor()->bus_set_string_fn(&ctrl->handle,
         "Device.DeviceInfo.X_RDKCENTRAL-COM_LastRebootReason", "ECO Mode Reboot");
     if (rc != bus_error_success) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d: bus: bus_set_string_fn Failed %d\n", __func__,
             __LINE__, rc);
-        return RETURN_ERR;
+        return TIMER_TASK_ERROR;
     }
 
     rc = get_bus_descriptor()->bus_set_string_fn(&ctrl->handle,
@@ -227,10 +237,10 @@ int reboot_device(wifi_ctrl_t *ctrl)
     if (rc != bus_error_success) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d: bus: bus_set_string_fn Failed %d\n", __func__,
             __LINE__, rc);
-        return RETURN_ERR;
+        return TIMER_TASK_ERROR;
     }
 
-    return RETURN_OK;
+    return TIMER_TASK_COMPLETE;
 }
 
 void selfheal_event_publish(wifi_ctrl_t *ctrl)
@@ -318,24 +328,17 @@ bool is_sta_enabled(void)
 void ctrl_queue_loop(wifi_ctrl_t *ctrl)
 {
     struct timespec time_to_wait;
-    struct timespec tv_now;
-    time_t  time_diff;
     int rc = 0;
     wifi_event_t *event = NULL;
 
     pthread_mutex_lock(&ctrl->queue_lock);
     while (ctrl->exit_ctrl == false) {
 
-        clock_gettime(CLOCK_MONOTONIC, &tv_now);
+        /* Anchor the deadline on the previous scheduler run, not on the current
+         * time: if event handling ran past the second boundary the deadline is
+         * already due and the wait returns at once instead of skipping a run. */
+        time_to_wait.tv_sec = ctrl->last_polled_time.tv_sec + ctrl->poll_period;
         time_to_wait.tv_nsec = 0;
-        time_to_wait.tv_sec = tv_now.tv_sec + ctrl->poll_period;
-
-        if (ctrl->last_signalled_time.tv_sec > ctrl->last_polled_time.tv_sec) {
-            time_diff = ctrl->last_signalled_time.tv_sec - ctrl->last_polled_time.tv_sec;
-            if ((UINT)time_diff < ctrl->poll_period) {
-                time_to_wait.tv_sec = tv_now.tv_sec + (ctrl->poll_period - time_diff);
-            }
-        }
 
         rc = 0;
         if (queue_count(ctrl->queue) == 0) {
@@ -384,7 +387,6 @@ void ctrl_queue_loop(wifi_ctrl_t *ctrl)
 
                 destroy_wifi_event(event);
 
-                clock_gettime(CLOCK_MONOTONIC, &ctrl->last_signalled_time);
                 pthread_mutex_lock(&ctrl->queue_lock);
             }
         } else if (rc == ETIMEDOUT) {
@@ -490,6 +492,7 @@ int start_radios(rdk_dev_mode_type_t mode, unsigned int radio_index)
     { 
         wifi_util_dbg_print(WIFI_CTRL,"%s:%d ACS KeepOut json_schema at boot up time = %s\n",__FUNCTION__,__LINE__,(char*)keep_out_json);
         process_acs_keep_out_channels_event((char*)keep_out_json);
+        free(keep_out_json);
     }
 
     for (index = 0; index < num_of_radios; index++) {
@@ -527,7 +530,7 @@ int start_radios(rdk_dev_mode_type_t mode, unsigned int radio_index)
             (wifi_radio_oper_param->band == WIFI_FREQUENCY_5L_BAND) ||
             (wifi_radio_oper_param->band == WIFI_FREQUENCY_5H_BAND)) {
             if (wifi_radio_oper_param->channel >= 52 && wifi_radio_oper_param->channel <= 144) {
-                if (mode == rdk_dev_mode_type_gw) {
+                if (mode == rdk_dev_mode_type_gw || mode == rdk_dev_mode_type_em_colocated_node) {
                     dfs_channel_data_t *dfs_channel_data = (dfs_channel_data_t *)malloc(
                         sizeof(dfs_channel_data_t));
                     memset(dfs_channel_data, 0, sizeof(dfs_channel_data_t));
@@ -668,6 +671,11 @@ bool check_for_greylisted_mac_filter(void)
 
 void bus_get_vap_init_parameter(const char *name, unsigned int *ret_val)
 {
+    if (name == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: name is NULL\n", __func__, __LINE__);
+        return;
+    }
+
     int rc = bus_error_success;
     unsigned int total_slept = 0;
     unsigned int max_retries = 5;
@@ -683,19 +691,32 @@ void bus_get_vap_init_parameter(const char *name, unsigned int *ret_val)
     get_wifidb_obj()->desc.get_wifi_global_param_fn(&global_param);
     // set all default return values first
     if (strcmp(name, WIFI_DEVICE_MODE) == 0) {
+        if (access(EASYMESH_OFF_FLAG, F_OK) == 0) {
+             wifi_util_info_print(WIFI_CTRL, "%s:%d: detected %s, easy mesh is off\n",__func__, __LINE__, EASYMESH_OFF_FLAG);
+#ifdef ONEWIFI_DEFAULT_NETWORKING_MODE
+            *ret_val = ONEWIFI_DEFAULT_NETWORKING_MODE;
+#else
+            *ret_val = (unsigned int)global_param.device_network_mode;
+#endif
+        } else {
 #if defined EASY_MESH_NODE
-        wifi_mgr_t *wifi_mgr = get_wifimgr_obj();
         int colocated_mode = ((wifi_mgr_t *)get_wifimgr_obj())->hal_cap.wifi_prop.colocated_mode;
         /* Initially assign this to em_node mode to start with */
         *ret_val = (unsigned int)rdk_dev_mode_type_em_node;
         while (colocated_mode == -1) {
-            /* sleep for 1 second and re-read the wifi_hal_getHalCapability till we get 
+            /* sleep for 1 second and re-read the wifi_hal_getHalCapability till we get
                a valid colocated_mode */
             sleep(1);
             total_slept++;
+            if (total_slept >= 30) {
+                wifi_util_error_print(WIFI_CTRL, "%s:%d: Timeout waiting for valid colocated_mode, defaulting to em_node\n",
+                        __func__, __LINE__);
+                break;
+            }
             wifi_hal_getHalCapability(&((wifi_mgr_t *)get_wifimgr_obj())->hal_cap);
             colocated_mode = ((wifi_mgr_t *)get_wifimgr_obj())->hal_cap.wifi_prop.colocated_mode;
         }
+        total_slept = 0;
         if (colocated_mode == 1) {
             *ret_val = (unsigned int)rdk_dev_mode_type_em_colocated_node;
         } else if (colocated_mode == 0) {
@@ -710,6 +731,7 @@ void bus_get_vap_init_parameter(const char *name, unsigned int *ret_val)
         *ret_val = (unsigned int)global_param.device_network_mode;
 #endif
 #endif
+        } /* EASYMESH_OFF_FLAG not present */
         ctrl->network_mode = (unsigned int)*ret_val;
 
 #ifdef ONEWIFI_DEFAULT_DEVICE_TYPE
@@ -723,8 +745,7 @@ void bus_get_vap_init_parameter(const char *name, unsigned int *ret_val)
     }
 
 #if defined EASY_MESH_NODE
-   if (ctrl->network_mode == rdk_dev_mode_type_em_node ||
-       ctrl->network_mode == rdk_dev_mode_type_em_colocated_node ) {
+   if (ctrl->network_mode == rdk_dev_mode_type_em_node ) {
             wifi_util_dbg_print(WIFI_CTRL, "%s:%d Don't need to proceed for DML fetch for RemoteAgent case, NetworkMode: %d\n",
                 __func__, __LINE__, ctrl->network_mode);
             return;
@@ -781,10 +802,7 @@ void bus_get_vap_init_parameter(const char *name, unsigned int *ret_val)
             *ret_val = 0;
         }
 
-        /* Ensure no corruption and name string is still valid */
-        if (name) {
-            get_bus_descriptor()->bus_data_free_fn(&data);
-        }
+        get_bus_descriptor()->bus_data_free_fn(&data);
     }
     wifi_util_dbg_print(WIFI_CTRL, "%s:%d bus_data_get_fn for %s: value:%d\n", __func__, __LINE__,
         name, *ret_val);
@@ -905,7 +923,7 @@ int start_wifi_services(void)
         }
         captive_portal_check();
 #if !defined(NEWPLATFORM_PORT) && !defined(_SR213_PRODUCT_REQ_) && \
-        (defined(_XB10_PRODUCT_REQ_) || defined(_SCER11BEL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_))
+        (defined(_XB10_PRODUCT_REQ_) || defined(_SCER11BEL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_) || defined(_XER2_PRODUCT_REQ_))
         /* Function to check for default SSID and Passphrase for Private VAPS
         if they are default and last-reboot reason is SW get the previous config from Webconfig */
         validate_and_sync_private_vap_credentials();
@@ -928,11 +946,10 @@ int start_wifi_services(void)
             start_extender_vaps(radio_index);
         }
     } else if (ctrl->network_mode == rdk_dev_mode_type_em_colocated_node) {
-        wifi_util_info_print(WIFI_CTRL, "%s:%d start em_colocated mode, VAPs will be created by EasyMesh\n",__func__, __LINE__);
+        wifi_util_info_print(WIFI_CTRL, "%s:%d start em_colocated mode\n",__func__, __LINE__);
         for (unsigned int radio_index = 0; radio_index < getNumberRadios(); radio_index++) {
             start_radios(rdk_dev_mode_type_gw, radio_index);
-            /* Skip VAP creation - EasyMesh controller will configure and create VAPs */
-            /* start_gateway_vaps(radio_index); */
+            start_gateway_vaps(radio_index);
         }
     }
 
@@ -1133,27 +1150,41 @@ int start_wifi_health_monitor_thread(void)
 
 int scan_results_callback(int radio_index, wifi_bss_info_t **bss, unsigned int *num)
 {
-    scan_results_t  res;
-
-    memset(&res, 0, sizeof(scan_results_t));
-
-    res.radio_index = radio_index;
+    scan_results_t  *res;
 
     if (*num) {
         // if number of scanned AP's is more than size of res.bss array - truncate
         if (*num > MAX_SCANNED_VAPS){
             *num = MAX_SCANNED_VAPS;
         }
-        res.num = *num;
-        memcpy((unsigned char *)res.bss, (unsigned char *)(*bss), (*num)*sizeof(wifi_bss_info_t));
     }
+
+    res = (scan_results_t *)calloc(1, sizeof(scan_results_t));
+    if(!res) {
+        wifi_util_dbg_print(WIFI_CTRL,"%s:%d Failed to allocate memory for scan_results_t\n", __FUNCTION__, __LINE__);
+        free(*bss);
+        return RETURN_ERR;
+    }
+
+    res->radio_index = radio_index;
+    res->num = *num;
+    if (*num > 0 && *bss != NULL) {
+        memcpy((unsigned char *)res->bss, (unsigned char *)(*bss), (*num)*sizeof(wifi_bss_info_t));
+    }
+
     if (is_sta_enabled()) {
-        push_event_to_ctrl_queue(&res, sizeof(scan_results_t), wifi_event_type_hal_ind,
-            wifi_event_scan_results, NULL);
+        if(push_event_to_ctrl_queue(res, sizeof(scan_results_t), wifi_event_type_hal_ind,
+            wifi_event_scan_results, NULL) != RETURN_OK) {
+            wifi_util_error_print(WIFI_CTRL,"%s:%d Failed to push scan_results to queue\n", __FUNCTION__, __LINE__);
+            free(*bss);
+            free(res);
+            return RETURN_ERR;
+        }
     }
     free(*bss);
+    free(res);
 
-    return 0;
+    return RETURN_OK;
 }
 
 void sta_connection_handler(const char *vif_name, wifi_bss_info_t *bss_info, wifi_station_stats_t *sta)
@@ -1248,6 +1279,7 @@ int mgmt_wifi_frame_recv(int ap_index, mac_address_t sta_mac, uint8_t *frame, ui
         memcpy(mgmt_frame.data, frame, len);
         mgmt_frame.frame.len = len;
         evt_subtype = wifi_event_hal_assoc_req_frame;
+        set_assoc_req_frame_data(&mgmt_frame);
     } else if (type == WIFI_MGMT_FRAME_TYPE_ASSOC_RSP) {
         memcpy(mgmt_frame.data, frame, len);
         mgmt_frame.frame.len = len;
@@ -1256,14 +1288,20 @@ int mgmt_wifi_frame_recv(int ap_index, mac_address_t sta_mac, uint8_t *frame, ui
         memcpy(mgmt_frame.data, frame, len);
         mgmt_frame.frame.len = len;
         evt_subtype = wifi_event_hal_reassoc_req_frame;
+        set_assoc_req_frame_data(&mgmt_frame);
     } else if (type == WIFI_MGMT_FRAME_TYPE_REASSOC_RSP) {
         memcpy(mgmt_frame.data, frame, len);
         mgmt_frame.frame.len = len;
         evt_subtype = wifi_event_hal_reassoc_rsp_frame;
     } else if (type == WIFI_MGMT_FRAME_TYPE_ACTION) {
+        // Validate minimum ACTION frame length before proceeding
+        if (len < sizeof(struct ieee80211_frame) + 1) {
+            wifi_util_dbg_print(WIFI_CTRL,"%s:%d: Dropping short ACTION frame (len=%u)\n", __func__, __LINE__, len);
+            return RETURN_ERR;
+        }
+
         memcpy(mgmt_frame.data, frame, len);
         mgmt_frame.frame.len = len;
-        evt_subtype = wifi_event_hal_dpp_public_action_frame;
 
         data = (wifi_monitor_data_t *)malloc(sizeof(wifi_monitor_data_t));
         if (data == NULL) {
@@ -1285,14 +1323,24 @@ int mgmt_wifi_frame_recv(int ap_index, mac_address_t sta_mac, uint8_t *frame, ui
         data->u.msg.frame.recv_freq = recv_freq;
 
         memcpy(&data->u.msg.data, frame, len);
+
+        paction = (wifi_actionFrameHdr_t *)(frame + sizeof(struct ieee80211_frame));
+        if (paction->cat == wifi_action_frame_wnm) {
+            evt_subtype = wifi_event_hal_wnm_action_frame;
+        } else {
+            evt_subtype = wifi_event_hal_dpp_public_action_frame;
+        }
+
         push_event_to_monitor_queue(data, wifi_event_monitor_action_frame, NULL);
         free(data);
         data = NULL;
 
-        paction = (wifi_actionFrameHdr_t *)(frame + sizeof(struct ieee80211_frame));
         switch (paction->cat) {
             case wifi_action_frame_type_public:
                 get_action_frame_evt_params(frame, len, &mgmt_frame, &evt_subtype);
+                break;
+            case wifi_action_frame_type_radio_msmt:
+                evt_subtype = wifi_event_br_report;
                 break;
             default:
                 break;
@@ -1426,7 +1474,6 @@ int init_wifi_ctrl(wifi_ctrl_t *ctrl)
         return RETURN_ERR;
     }
     
-    clock_gettime(CLOCK_MONOTONIC, &ctrl->last_signalled_time);
     clock_gettime(CLOCK_MONOTONIC, &ctrl->last_polled_time);
     pthread_condattr_init(&cond_attr);
     pthread_condattr_setclock(&cond_attr, CLOCK_MONOTONIC);
@@ -1786,13 +1833,6 @@ int init_wireless_interface_mac()
                         wifi_vap_info->u.bss_info.bssid[4],
                         wifi_vap_info->u.bss_info.bssid[5]
                         );
-#if defined EASY_MESH_NODE
-                // For fronthaul interfaces, update the mld info
-                wifi_vap_info->u.bss_info.mld_info.common_info.mld_enable = hal_vap_info_map->vap_array[j].u.bss_info.mld_info.common_info.mld_enable;
-                memcpy(wifi_vap_info->u.bss_info.mld_info.common_info.mld_addr, hal_vap_info_map->vap_array[j].u.bss_info.mld_info.common_info.mld_addr, sizeof(wifi_vap_info->u.bss_info.mld_info.common_info.mld_addr));
-                wifi_vap_info->u.bss_info.mld_info.common_info.mld_link_id = hal_vap_info_map->vap_array[j].u.bss_info.mld_info.common_info.mld_link_id;
-                wifi_vap_info->u.bss_info.mld_info.common_info.mld_id = hal_vap_info_map->vap_array[j].u.bss_info.mld_info.common_info.mld_id;
-#endif
             }
         }
     }
@@ -1801,7 +1841,7 @@ int init_wireless_interface_mac()
     return RETURN_OK;
 }
 
-#if defined(CONFIG_IEEE80211BE) && !defined(CONFIG_GENERIC_MLO)
+#if defined(CONFIG_IEEE80211BE)
 /**
  * Called after init_wireless_interface_mac() so mgr cache BSSIDs are populated.
  * Updates mld_enable/mld_addr in the mgr cache and writes changed radios to DB.
@@ -1813,6 +1853,7 @@ void init_wifi_mld_groups(void)
     wifi_vap_info_map_t *mgr_vap_map = NULL;
     bool original_mld_enable[MAX_VAP] = { false };
     unsigned int original_link_id[MAX_VAP] = { 0 };
+    wifi_encryption_method_t original_encr[MAX_VAP] = { 0 };
 
     for (r_idx = 0; r_idx < getNumberRadios(); r_idx++) {
         mgr_vap_map = get_wifidb_vap_map(r_idx);
@@ -1836,6 +1877,7 @@ void init_wifi_mld_groups(void)
 
             original_mld_enable[vap->vap_index] = vap->u.bss_info.mld_info.common_info.mld_enable;
             original_link_id[vap->vap_index] = vap->u.bss_info.mld_info.common_info.mld_link_id;
+            original_encr[vap->vap_index] = vap->u.bss_info.security.encr;
         }
     }
 
@@ -1866,7 +1908,9 @@ void init_wifi_mld_groups(void)
             if (original_mld_enable[vap->vap_index] !=
                     vap->u.bss_info.mld_info.common_info.mld_enable ||
                 original_link_id[vap->vap_index] !=
-                    vap->u.bss_info.mld_info.common_info.mld_link_id) {
+                    vap->u.bss_info.mld_info.common_info.mld_link_id ||
+                original_encr[vap->vap_index] !=
+                    vap->u.bss_info.security.encr) {
                 wifi_util_dbg_print(WIFI_CTRL,
                     "%s:%d: MLO VAP %d settings changed for radio index %d\n", __func__, __LINE__, vap->vap_index, r_idx);
                 vap_setting_changed = true;
@@ -1883,7 +1927,7 @@ void init_wifi_mld_groups(void)
         }
     }
 }
-#endif /* CONFIG_IEEE80211BE && !CONFIG_GENERIC_MLO */
+#endif /* CONFIG_IEEE80211BE */
 
 int validate_and_sync_private_vap_credentials()
 {
@@ -1971,7 +2015,7 @@ int start_wifi_ctrl(wifi_ctrl_t *ctrl)
 
     init_wireless_interface_mac();
 
-#if defined(CONFIG_IEEE80211BE) && !defined(CONFIG_GENERIC_MLO)
+#if defined(CONFIG_IEEE80211BE)
     init_wifi_mld_groups();
 #endif
 
@@ -3430,8 +3474,8 @@ UINT getNumberVAPsPerRadio(UINT radioIndex)
     return wifi_mgr->radio_config[radioIndex].vaps.num_vaps;
 }
 
-#if defined(CONFIG_IEEE80211BE) && !defined(CONFIG_GENERIC_MLO)
-
+#if defined(CONFIG_IEEE80211BE)
+#if !defined(CONFIG_GENERIC_MLO)
 static int set_mlo_rfc_task(void *arg)
 {
     mlo_rfc_status_params_t *mlo_rfc_status = (mlo_rfc_status_params_t *)arg;
@@ -3552,6 +3596,7 @@ void update_mlo_rfc_enable(bool init)
         }
     }
 }
+#endif /* !CONFIG_GENERIC_MLO */
 
 /* A radio is MLO-capable only if it is enabled, not in EcoPowerDown, and running 802.11be. */
 static bool is_radio_mlo_capable(unsigned int radio_index)
@@ -3587,27 +3632,58 @@ static bool is_mlo_security_mode_compatible(wifi_security_modes_t mode_a,
 }
 
 /* Check if VAP's SSID, password, and security mode match the main link. */
-bool is_mlo_config_matching(wifi_vap_info_t *main_vap, wifi_vap_info_t *vap)
+bool is_mlo_config_matching(wifi_vap_info_t *main_vap, wifi_vap_info_t *vap,
+    wifi_dbg_type_t log_type)
 {
+    bool result = true;
     /* Compare SSID */
     if (strncmp(main_vap->u.bss_info.ssid, vap->u.bss_info.ssid, sizeof(ssid_t)) != 0) {
-        return false;
-    }
-
-    /* Compare Password/Key */
-    if (strncmp(main_vap->u.bss_info.security.u.key.key,
-                vap->u.bss_info.security.u.key.key,
-                sizeof(main_vap->u.bss_info.security.u.key.key)) != 0) {
-        return false;
+        wifi_util_info_print(log_type,
+            "%s:%d: vap_index=%d MLO config mismatch with main link vap_index=%d: "
+            "SSID '%s' != '%s'\n",
+            __func__, __LINE__, vap->vap_index, main_vap->vap_index,
+            vap->u.bss_info.ssid, main_vap->u.bss_info.ssid);
+        result = false;
     }
 
     /* Compare Security Mode — WPA3 variants are MLO-compatible across bands */
     if (!is_mlo_security_mode_compatible(main_vap->u.bss_info.security.mode,
             vap->u.bss_info.security.mode)) {
-        return false;
+        wifi_util_info_print(log_type,
+            "%s:%d: vap_index=%d MLO config mismatch with main link vap_index=%d: "
+            "security mode %d != %d\n",
+            __func__, __LINE__, vap->vap_index, main_vap->vap_index, vap->u.bss_info.security.mode,
+            main_vap->u.bss_info.security.mode);
+        result = false;
     }
 
-    return true;
+    /* Compare Password/Key */
+    if (!security_mode_support_radius(main_vap->u.bss_info.security.mode) &&
+        !security_mode_support_radius(vap->u.bss_info.security.mode) &&
+        (strncmp(main_vap->u.bss_info.security.u.key.key, vap->u.bss_info.security.u.key.key,
+             sizeof(main_vap->u.bss_info.security.u.key.key)) != 0)) {
+        wifi_util_info_print(log_type,
+            "%s:%d: vap_index=%d MLO config mismatch with main link vap_index=%d: "
+            "password/key does not match\n",
+            __func__, __LINE__, vap->vap_index, main_vap->vap_index);
+        result = false;
+    }
+
+    return result;
+}
+
+/* Comment why enforcing AES-GCMP256: if mlo is enabled and security is set to
+  WPA3-Personal, WPA3-Transition, WPA3-Compatability AES-GCMP256 is required */
+static void mlo_check_modify_security_encr(wifi_vap_info_t *vap, wifi_dbg_type_t log_type)
+{
+    if (vap->u.bss_info.security.encr < wifi_encryption_aes_gcmp256) {
+        wifi_util_info_print(log_type,
+            "%s:%d: vap_index=%d MLO config mismatch: encryption type %d,"
+            " setting encr type to AES-GCMP256\n",
+            __func__, __LINE__, vap->vap_index, vap->u.bss_info.security.encr);
+
+        vap->u.bss_info.security.encr = wifi_encryption_aes_gcmp256;
+    }
 }
 
 static wifi_vap_info_t *webconfig_find_vap_by_name(webconfig_subdoc_decoded_data_t *data, char *vap_name)
@@ -3640,6 +3716,7 @@ typedef struct {
  *
  * @return The private VAP's mld_link_id, or UNDEFINED_MLD_LINK_ID when no private VAP exists.
  */
+#ifndef CONFIG_GENERIC_MLO
 static unsigned int get_radio_private_mld_link_id(wifi_vap_info_map_t *mgr_vap_map,
     webconfig_subdoc_decoded_data_t *data, char **vap_names, unsigned int vap_names_size)
 {
@@ -3670,6 +3747,83 @@ static unsigned int get_radio_private_mld_link_id(wifi_vap_info_map_t *mgr_vap_m
 
     return UNDEFINED_MLD_LINK_ID;
 }
+#endif
+
+/**
+ * log_mld_group_enabled - Emit a single-line summary of an enabled MLD group.
+ *
+ * @param entries          Group candidates
+ * @param total_candidates Number of valid entries in the array
+ * @param compatible_count Number of compatible links in the group
+ * @param mld_id           MLD unit of the group
+ * @param mlo_mac          MLD address of the group
+ * @param log_type         Log module (WIFI_MGR, WIFI_DB, etc.)
+ */
+static void log_mld_group_enabled(const mld_group_entry_t *entries, unsigned int total_candidates,
+    unsigned int compatible_count, const unsigned int mld_id, mac_address_t mlo_mac,
+    wifi_dbg_type_t log_type)
+{
+    char out_buf[256] = { 0 };
+    char *buf_ptr = out_buf;
+    size_t buf_remain_len = sizeof(out_buf);
+    bool first = true;
+    mac_addr_str_t mac_str = { 0 };
+    wifi_mgr_t *wifi_mgr = NULL;
+    unsigned int j = 0;
+    int err = 0;
+
+    wifi_mgr = get_wifimgr_obj();
+    to_mac_str(mlo_mac, mac_str);
+
+    if (wifi_mgr == NULL) {
+        wifi_util_error_print(log_type, "%s:%d: Failed to get wifi manager object\n", __func__,
+            __LINE__);
+    }
+
+    err = append_snprintf(&buf_ptr, &buf_remain_len, "MLO enabled MLDUnit: %u nLinks: %u [", mld_id,
+        compatible_count);
+    if (err < 0) {
+        wifi_util_error_print(log_type,
+            "%s:%d: Failed to append MLO group info to buffer, err: %d\n", __func__, __LINE__, err);
+    }
+
+    for (j = 0; j < total_candidates; j++) {
+        const mld_group_entry_t *entry = &entries[j];
+        wifi_interface_name_t *if_name = NULL;
+
+        if (!entry->is_compatible) {
+            continue;
+        }
+
+        if (wifi_mgr != NULL) {
+            if_name = get_interface_name_for_vap_index(entry->vap_info->vap_index,
+                &wifi_mgr->hal_cap.wifi_prop);
+            if (if_name == NULL) {
+                wifi_util_error_print(log_type,
+                    "%s:%d: Interface name not found for vap_index=%d\n", __func__, __LINE__,
+                    entry->vap_info->vap_index);
+            }
+        }
+
+        err = append_snprintf(&buf_ptr, &buf_remain_len, "%slink %u (%s)", first ? "" : ", ",
+            entry->mld_conf->mld_link_id, if_name != NULL ? (char *)*if_name : "N/A");
+        if (err < 0) {
+            wifi_util_error_print(log_type,
+                "%s:%d: Failed to append MLO link info to buffer, err: %d\n", __func__, __LINE__,
+                err);
+        }
+        first = false;
+    }
+
+    err = append_snprintf(&buf_ptr, &buf_remain_len, "] MLDAddr: %s", mac_str);
+    if (err < 0) {
+        wifi_util_error_print(log_type,
+            "%s:%d: Failed to append MLO group address to buffer, err: %d\n", __func__, __LINE__,
+            err);
+    }
+
+    wifi_util_info_print(log_type, "%s:%d: %s\n", __func__, __LINE__, out_buf);
+}
 
 /**
  * update_mld_groups - Common MLO group validation and propagation.
@@ -3693,9 +3847,10 @@ static unsigned int get_radio_private_mld_link_id(wifi_vap_info_map_t *mgr_vap_m
 void update_mld_groups(webconfig_subdoc_decoded_data_t *data, char **vap_names,
     unsigned int vap_names_size, wifi_dbg_type_t log_type)
 {
+#ifndef CONFIG_GENERIC_MLO
     const mac_address_t zero_mac = { 0 };
+#endif
     mac_address_t mlo_mac = { 0 };
-    mac_addr_str_t mac_str = { 0 };
     unsigned int i;
 
     for (i = 0; i < MLD_UNIT_COUNT; i++) {
@@ -3711,15 +3866,16 @@ void update_mld_groups(webconfig_subdoc_decoded_data_t *data, char **vap_names,
         /* --- STEP 1: Seed MLD Address and Collect Candidates for this unit --- */
         for (r_idx = 0; r_idx < getNumberRadios(); r_idx++) {
             wifi_vap_info_map_t *mgr_vap_map = get_wifidb_vap_map(r_idx);
+#ifndef CONFIG_GENERIC_MLO
             unsigned int radio_mld_link_id = UNDEFINED_MLD_LINK_ID;
-
+#endif
             if (mgr_vap_map == NULL) {
                 continue;
             }
-
+#ifndef CONFIG_GENERIC_MLO
             radio_mld_link_id = get_radio_private_mld_link_id(mgr_vap_map, data, vap_names,
                 vap_names_size);
-
+#endif
             for (k = 0; k < mgr_vap_map->num_vaps; k++) {
                 wifi_vap_info_t *mgr_vap = &mgr_vap_map->vap_array[k];
                 wifi_vap_info_t *target_vap = NULL;
@@ -3752,6 +3908,7 @@ void update_mld_groups(webconfig_subdoc_decoded_data_t *data, char **vap_names,
 
                 /* MLD link id is a per-radio setting; take the authoritative value from
                  * the private VAP and apply it to every VAP on this radio. */
+#ifndef CONFIG_GENERIC_MLO
                 if (mld_conf->mld_link_id != radio_mld_link_id) {
                     wifi_util_dbg_print(log_type,
                         "%s:%d: vap_index=%d mld_link_id=%u overridden by private VAP value %u\n",
@@ -3759,7 +3916,7 @@ void update_mld_groups(webconfig_subdoc_decoded_data_t *data, char **vap_names,
                         radio_mld_link_id);
                     mld_conf->mld_link_id = radio_mld_link_id;
                 }
-
+#endif // CONFIG_GENERIC_MLO
                 /* Seed mld_addr and disable MLD on first pass only.
                  * Subsequent group iterations must not overwrite values
                  * already propagated by an earlier group.*/
@@ -3774,9 +3931,15 @@ void update_mld_groups(webconfig_subdoc_decoded_data_t *data, char **vap_names,
                 }
 
                 /* Validate MLD configuration bounds */
-                if (mld_conf->mld_id >= MLD_UNIT_COUNT || mld_conf->mld_link_id >= MAX_NUM_MLD_LINKS) {
+                if (mld_conf->mld_id >= MLD_UNIT_COUNT) {
                     continue;
                 }
+
+#ifndef CONFIG_GENERIC_MLO
+                if (mld_conf->mld_link_id >= MAX_NUM_MLD_LINKS) {
+                    continue;
+                }
+#endif // CONFIG_GENERIC_MLO
 
                 /* Only collect VAPs belonging to the current MLD unit */
                 if (mld_conf->mld_id != i) {
@@ -3792,11 +3955,15 @@ void update_mld_groups(webconfig_subdoc_decoded_data_t *data, char **vap_names,
                     continue;
                 }
 
-                /* Main link (link_id == 0) provides the shared MLD MAC address */
+                /* Main link (link_id == 0) provides the shared MLD MAC address
+                 * For generic MLO, the main link concept does not apply as in Broadcom
+                 * and on compatibility check level, it does not matter which link it actually is */
+#ifndef CONFIG_GENERIC_MLO
                 if (mld_conf->mld_link_id == 0) {
                     main_link_vap = target_vap;
                     memcpy(mlo_mac, mgr_vap->u.bss_info.bssid, sizeof(mac_address_t));
                 }
+#endif // CONFIG_GENERIC_MLO
 
                 /* Store candidate */
                 if (total_candidates < MAX_NUM_RADIOS) {
@@ -3808,6 +3975,7 @@ void update_mld_groups(webconfig_subdoc_decoded_data_t *data, char **vap_names,
             }
         }
 
+#ifndef CONFIG_GENERIC_MLO
         /* --- STEP 2: Tag Entries as Compatible with the Main Link --- */
         if (main_link_vap != NULL) {
             unsigned int j;
@@ -3815,13 +3983,12 @@ void update_mld_groups(webconfig_subdoc_decoded_data_t *data, char **vap_names,
                 mld_group_entry_t *entry = &entries[j];
 
                 if (entry->vap_info == main_link_vap ||
-                        is_mlo_config_matching(main_link_vap, entry->vap_info)) {
+                    is_mlo_config_matching(main_link_vap, entry->vap_info, log_type)) {
                     entry->is_compatible = true;
                     compatible_count++;
                 } else {
                     wifi_util_info_print(log_type,
-                        "%s:%d: vap_index=%d excluded from MLO group %d "
-                        "(SSID/security mismatch with main link)\n",
+                        "%s:%d: vap_index=%d excluded from MLO group %d\n",
                         __func__, __LINE__, entry->vap_info->vap_index, i);
                 }
             }
@@ -3837,8 +4004,61 @@ void update_mld_groups(webconfig_subdoc_decoded_data_t *data, char **vap_names,
             }
             continue;
         }
+#else
+        /* --- STEP 2a: Find first matching set of compatible VAPs for Generic MLO --- */
+        // Target for this is to find group a first matching set of compatible VAPs for creating MLD
+        // Since no authoritative "main link" concept exists here, we attempt to find first
+        // subset of compatible VAPs to create a group with.
+        // After finding it, we "select" one of VAPs to pretend to be a "main link"
+        // for further checks and compatibility tagging.
+        unsigned int j, it;
+        for (j = 0; j < total_candidates; j++) {
+            unsigned int compat_counter = 1;
+            mld_group_entry_t *candidate = &entries[j];
+            for (it = 0; it < total_candidates; it++) {
+                mld_group_entry_t *affiliate = &entries[it];
+                if (affiliate == candidate) {
+                    continue;
+                }
 
-        to_mac_str(mlo_mac, mac_str);
+                if (is_mlo_config_matching(candidate->vap_info, affiliate->vap_info, log_type)) {
+                    ++compat_counter;
+                    if (main_link_vap == NULL) {
+                        main_link_vap = candidate->vap_info;
+                        candidate->is_compatible = true;
+                    }
+                    affiliate->is_compatible = true;
+                }
+            }
+
+            if (compat_counter >= MIN_MLO_GROUP_SIZE) {
+                main_link_vap = candidate->vap_info;
+                compatible_count = compat_counter;
+                break;
+            }
+        }
+
+        /* --- STEP 2b: Validate Group --- */
+        if (compatible_count < MIN_MLO_GROUP_SIZE) {
+            if (total_candidates > 0) {
+                wifi_util_info_print(log_type,
+                    "%s:%d: MLO group %d disabled (compatible_count=%u, main_link=%s)\n", __func__,
+                    __LINE__, i, compatible_count, main_link_vap ? "Found" : "Missing");
+            }
+            continue;
+        }
+
+        /* --- STEP 3: Emit compatibility warnings --- */
+        for (j = 0; j < total_candidates; j++) {
+            mld_group_entry_t *entry = &entries[j];
+            if (entry->is_compatible == false) {
+                wifi_util_info_print(log_type, "%s:%d: vap_index=%d excluded from MLO group %d\n",
+                    __func__, __LINE__, entry->vap_info->vap_index, i);
+            }
+        }
+
+#endif // CONFIG_GENERIC_MLO
+
         {
             unsigned int j;
             for (j = 0; j < total_candidates; j++) {
@@ -3848,19 +4068,19 @@ void update_mld_groups(webconfig_subdoc_decoded_data_t *data, char **vap_names,
                     continue;
                 }
 
+                mlo_check_modify_security_encr(entry->vap_info, log_type);
                 entry->mld_conf->mld_enable = true;
+#ifndef CONFIG_GENERIC_MLO
                 memcpy(entry->mld_conf->mld_addr, mlo_mac, sizeof(mac_address_t));
-
-                wifi_util_info_print(log_type,
-                    "%s:%d: MLO Enabled! mld_addr=%s for vap_index=%d (link_id=%d, mld_id=%d)\n",
-                    __func__, __LINE__, mac_str, entry->vap_info->vap_index,
-                    entry->mld_conf->mld_link_id, entry->mld_conf->mld_id);
+#endif
             }
         }
+
+        log_mld_group_enabled(entries, total_candidates, compatible_count, i, mlo_mac, log_type);
     }
 }
 
-#endif /* CONFIG_IEEE80211BE && !CONFIG_GENERIC_MLO */
+#endif /* CONFIG_IEEE80211BE */
 
 void get_subdoc_name_from_vap_index(uint8_t vap_index, int* subdoc)
 {

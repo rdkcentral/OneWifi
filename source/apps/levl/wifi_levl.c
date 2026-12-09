@@ -1794,7 +1794,7 @@ bus_error_t levl_get_handler(char *event_name, raw_data_t *p_data, bus_user_data
     }
 
     wifi_util_dbg_print(WIFI_CTRL, "%s(): %s\n", __FUNCTION__, name);
-    sscanf(name, "Device.WiFi.X_RDK_CSI_LEVL.%200s", parameter);
+    sscanf(name, "Device.WiFi.X_RDK_CSI_LEVL.%199s", parameter);
 
     if (strcmp(parameter, "clientMac") == 0) {
         char mac_string[18];
@@ -1907,7 +1907,7 @@ bus_error_t levl_set_handler(char *event_name, raw_data_t *p_data, bus_user_data
 
     wifi_util_dbg_print(WIFI_CTRL, "%s(): %s\n", __FUNCTION__, name);
 
-    sscanf(name, "Device.WiFi.X_RDK_CSI_LEVL.%200s", parameter);
+    sscanf(name, "Device.WiFi.X_RDK_CSI_LEVL.%199s", parameter);
 
     if (strcmp(parameter, "clientMac") == 0) {
         if (p_data->data_type != bus_data_type_string) {
@@ -2135,7 +2135,7 @@ bus_error_t levl_vap_addrowhandler(char const* tableName, char const* aliasName,
     wifi_mgr_t *mgr = get_wifimgr_obj();
     unsigned int vap_index;
 
-    if (instanceCounter > getTotalNumberVAPs(NULL)) {
+    if (instanceCounter > getTotalNumberVAPs()) {
         instanceCounter = 1;
     }
     vap_index  = VAP_INDEX(mgr->hal_cap, (instanceCounter-1)) + 1;
@@ -2184,7 +2184,7 @@ bus_error_t levl_radio_addrowhandler(char const* tableName, char const* aliasNam
 
     static int unsigned instanceCounter = 1;
 
-    if (instanceCounter > getNumberRadios(NULL)) {
+    if (instanceCounter > getNumberRadios()) {
         instanceCounter = 1;
     }
 
@@ -2211,7 +2211,7 @@ int levl_init(wifi_app_t *app, unsigned int create_flag)
     char *component_name = "WifiAppsLevl";
 
     int num_of_radio = getNumberRadios();
-    int num_of_vaps = getTotalNumberVAPs(NULL);
+    int num_of_vaps = getTotalNumberVAPs();
     int num_elements;
 
     bus_data_element_t dataElements[] = {
