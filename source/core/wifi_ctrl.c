@@ -3549,6 +3549,11 @@ void update_mlo_rfc_enable(bool init)
         return;
     }
 
+    /* PODs do not expose the gateway MLO reporting parameters. */
+    if (is_devtype_pod()) {
+        return;
+    }
+
     for (i = 0; i < getNumberRadios(); i++) {
         for (j = 0; j < getNumberVAPsPerRadio(i); j++) {
             wifi_vap_info_t *vap = &wifi_mgr->radio_config[i].vaps.vap_map.vap_array[j];
