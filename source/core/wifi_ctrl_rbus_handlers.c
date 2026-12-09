@@ -2951,7 +2951,8 @@ void bus_subscribe_events(wifi_ctrl_t *ctrl)
     }
 #endif
 
-    if (ctrl->hotspot_status_subscribed == false) {
+    /* PODs do not provide the gateway GRE hotspot parameter. */
+    if (ctrl->dev_type != dev_subtype_pod && ctrl->hotspot_status_subscribed == false) {
         bus_error_t rc = bus_desc->bus_event_subs_fn(&ctrl->handle, WIFI_HOTSPOT_STATUS,
             hotspotStatusHandler, NULL, 0);
         if (rc == bus_error_success || rc == bus_error_subscription_already_exist) {
