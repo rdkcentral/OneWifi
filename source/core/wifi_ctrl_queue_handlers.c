@@ -195,6 +195,12 @@ void process_btm_request_send_event(void *data, uint32_t len) {
         btmReq.numCandidates = 0;
     }
 
+    if (isVapRepurposed(msg->ap_index)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: steering is disabled on vap_index:%d\n", __func__,
+            __LINE__, msg->ap_index);
+        return;
+    }
+
     ret = wifi_hal_setBTMRequest(msg->ap_index, msg->sta_mac, &btmReq);
     if (ret != RETURN_OK) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d wifi_hal_setBTMRequest failed (ret=%d)\n",__func__, __LINE__, ret);
@@ -938,7 +944,7 @@ void process_xfinity_vaps(wifi_hotspot_action_t param, bool hs_evt)
             lnf_6g_vap = lnf_vap_info;
         }
         for(unsigned int j = 0; j < wifi_vap_map->num_vaps; ++j) {
-            if(strstr(wifi_vap_map->vap_array[j].vap_name, "hotspot") == NULL) {
+            if (vap_svc_is_public(wifi_vap_map->vap_array[j].vap_index) == false) {
                 continue;
             }
 
@@ -1198,7 +1204,7 @@ bool  IsClientConnected(rdk_wifi_vap_info_t* rdk_vap_info, char *check_mac)
 bool is_greylist_enabled(int vap_index)
 {
     wifi_rfc_dml_parameters_t *rfc_info = (wifi_rfc_dml_parameters_t *)get_wifi_db_rfc_parameters();
-    if (rfc_info && rfc_info->radiusgreylist_rfc && isVapHotspot(vap_index)) {
+    if (rfc_info && rfc_info->radiusgreylist_rfc && vap_svc_is_public(vap_index)) {
         wifi_util_dbg_print(WIFI_CTRL, "%s:%d Greylist RFC is enabled & VAP = %d\n",
             __func__, __LINE__, vap_index);
         return true;
@@ -1782,6 +1788,12 @@ int add_acl_entry_to_vap(char *mac_str, int vap_index, int reason, long long int
         return RETURN_ERR;
     }
 
+    if (isVapRepurposed(vap_index)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: vap_index %d is repurposed, no greylist entry\n",
+            __func__, __LINE__, vap_index);
+        return RETURN_ERR;
+    }
+
     rdk_vap_info = get_wifidb_rdk_vap_info(vap_index);
     if (rdk_vap_info == NULL) {
         wifi_util_dbg_print(WIFI_CTRL, "%s:%d VAP info is NULL for index %d\n", __func__, __LINE__,
@@ -1902,7 +1914,7 @@ void process_greylist_mac_filter(void *data)
                 continue;
             }
 
-            if (strstr(rdk_vap_info->vap_name, "hotspot") == NULL ||
+            if (vap_svc_is_public(rdk_vap_info->vap_index) == false ||
                 !wifi_vap_map->vap_array[itrj].u.bss_info.enabled) {
                 wifi_util_info_print(WIFI_CTRL, "%s:%d VAP %s not enabled\n", __func__, __LINE__,
                     rdk_vap_info->vap_name);
@@ -1976,7 +1988,7 @@ void process_wifi_host_sync()
         unsigned int vap_index;
 
         vap_index = VAP_INDEX(p_wifi_mgr->hal_cap, itr);
-        if ((isVapPrivate(vap_index)) || (isVapXhs(vap_index))) {
+        if ((isVapPrivateNetwork(vap_index)) || (isVapXhs(vap_index))) {
             rdk_vap_info = get_wifidb_rdk_vap_info(vap_index);
             if (rdk_vap_info == NULL) {
                 wifi_util_error_print(WIFI_CTRL, "%s:%d ERROR Null Pointer\n", __func__, __LINE__);
@@ -2035,11 +2047,11 @@ void lm_notify_disassoc(assoc_dev_data_t *assoc_dev_data, unsigned int vap_index
         return;
     }
 
-    if (isVapHotspot(vap_index)) {
+    if (vap_svc_is_public(vap_index)) {
         if (notify_hotspot(&p_wifi_mgr->ctrl, assoc_dev_data) != RETURN_OK) {
             wifi_util_error_print(WIFI_CTRL,"%s:%d Unable to send notification to Hotspot\n", __func__, __LINE__);
         }
-    } else if ((isVapPrivate(vap_index)) || (isVapXhs(vap_index))) {
+    } else if ((isVapPrivateNetwork(vap_index)) || (isVapXhs(vap_index))) {
         //Code to Publish to LMLite
         if (assoc_dev_data->dev_stats.cli_MLDEnable == true && assoc_dev_data->association_link == false) {
             return;
@@ -2206,7 +2218,7 @@ void process_disassoc_device_event(void *data)
     }
 
     if (new_count != old_count && 
-        (isVapPrivate(rdk_vap_info->vap_index) || 
+        (isVapPrivateNetwork(rdk_vap_info->vap_index) ||
          isVapXhs(rdk_vap_info->vap_index))) {
         if (notify_associated_entries(&p_wifi_mgr->ctrl, rdk_vap_info->vap_index, 
                                       new_count, old_count) != RETURN_OK) {
@@ -2275,7 +2287,7 @@ void check_and_remove_mac_on_other_vaps(assoc_dev_data_t *assoc_data)
                     return;
                 }
 
-                if ((isVapPrivate(rdk_vap_info->vap_index) || isVapXhs(rdk_vap_info->vap_index))) {
+                if ((isVapPrivateNetwork(rdk_vap_info->vap_index) || isVapXhs(rdk_vap_info->vap_index))) {
                     if (notify_associated_entries(&p_wifi_mgr->ctrl, rdk_vap_info->vap_index,
                                                   new_count, old_count) != RETURN_OK) {
                         wifi_util_error_print(WIFI_CTRL,
@@ -2529,12 +2541,12 @@ static void assoc_dev_event(assoc_dev_data_t *assoc_data)
         new_count = old_count + 1;
         wifi_util_info_print(WIFI_CTRL,"%s:%d Device %s associated with vapindex %d associated clients count : %d\n", __func__, __LINE__, mac_str, rdk_vap_info->vap_index, new_count);
 
-        if (((isVapPrivate(rdk_vap_info->vap_index)) || (isVapXhs(rdk_vap_info->vap_index)))){
+        if (((isVapPrivateNetwork(rdk_vap_info->vap_index)) || (isVapXhs(rdk_vap_info->vap_index)))) {
             if (notify_associated_entries(&p_wifi_mgr->ctrl, rdk_vap_info->vap_index, new_count, old_count) != RETURN_OK) {
                 wifi_util_error_print(WIFI_CTRL,"%s:%d Unable to send notification for associated entries\n", __func__, __LINE__);
             }
         }
-        if (isVapHotspot(rdk_vap_info->vap_index)) {
+        if (vap_svc_is_public(rdk_vap_info->vap_index)) {
             if (notify_hotspot(&p_wifi_mgr->ctrl, tmp_assoc_dev_data) != RETURN_OK) {
                 wifi_util_error_print(WIFI_CTRL,"%s:%d Unable to send notification to Hotspot\n", __func__, __LINE__);
             }
@@ -2547,7 +2559,7 @@ static void assoc_dev_event(assoc_dev_data_t *assoc_data)
     }
     pthread_mutex_unlock(rdk_vap_info->associated_devices_lock);
 
-    if ((isVapPrivate(rdk_vap_info->vap_index))) {
+    if ((isVapPrivateNetwork(rdk_vap_info->vap_index))) {
         if (pcfg != NULL && pcfg->prefer_private) {
             pub_svc = get_svc_by_type(&p_wifi_mgr->ctrl, vap_svc_type_public);
             if (pub_svc->event_fn != NULL) {
@@ -2614,7 +2626,7 @@ void process_assoc_device_event(void *data)
     }
     /* note: MLO LM_lite notification contains information about all MLO links of the associated device,
      * so we need to create/send the LM_lite notification when all links are added to VAPs assoc_dev maps*/
-    if ((isVapPrivate(assoc_data->ap_index)) || (isVapXhs(assoc_data->ap_index))) {
+    if ((isVapPrivateNetwork(assoc_data->ap_index)) || (isVapXhs(assoc_data->ap_index))) {
         assoc_dev_notify_LM_lite(assoc_data);
     }
 }
@@ -2630,6 +2642,12 @@ static void process_wps_results_event(wifi_wps_event_t *wps_event)
 
     wifi_util_info_print(WIFI_CTRL, "%s:%d wps event[%d] is received\n", __func__, __LINE__,
         wps_event->event);
+
+    if (isVapRepurposed(vap_index)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: wps event %d ignored on vap_index:%d\n", __func__,
+            __LINE__, wps_event->event, vap_index);
+        return;
+    }
 
     switch (wps_event->event) {
     case wifi_wps_ev_pbc_active:
@@ -2667,8 +2685,16 @@ static void process_wps_results_event(wifi_wps_event_t *wps_event)
 void process_factory_reset_command(bool type)
 {
     wifi_mgr_t *p_wifi_mgr = get_wifimgr_obj();
+    int repurposed_vap_index = getRepurposeTargetVapIndex();
+    bool repurposed = (repurposed_vap_index >= 0) && isVapRepurposed(repurposed_vap_index);
     p_wifi_mgr->ctrl.factory_reset = type;
     wifi_util_info_print(WIFI_CTRL,"%s:%d and type is %d\n",__func__,__LINE__,type);
+
+    if (repurposed) {
+        wifi_util_info_print(WIFI_CTRL, "%s:%d: factory reset: restoring vap_index:%d as hotspot\n",
+            __func__, __LINE__, repurposed_vap_index);
+        webconfig_hal_repurposed_vap_apply(&p_wifi_mgr->ctrl, false, NULL);
+    }
 
     bool db_consolidated = is_db_consolidated();
 
@@ -2688,6 +2714,10 @@ void process_factory_reset_command(bool type)
     get_wifidb_obj()->desc.init_default_value_fn();
     wifi_util_dbg_print(WIFI_DB,"WIFI Factory reset initiated default value %d\n",__LINE__);
     start_wifi_services();
+    if (repurposed) {
+        sync_repurposed_vap_bridge_members(false);
+    }
+    publish_repurposed_vap_status(&p_wifi_mgr->ctrl);
     wifi_util_dbg_print(WIFI_DB,"WIFI Factory reset started wifidb monitor %d\n",__LINE__);
     get_wifidb_obj()->desc.start_monitor_fn();
     p_wifi_mgr->ctrl.webconfig_state |= ctrl_webconfig_state_factoryreset_cfg_rsp_pending;
@@ -3214,6 +3244,11 @@ void process_xfi_tel_enable_rfc(bool type)
 void process_wps_command_event(unsigned int vap_index)
 {
 #ifdef FEATURE_SUPPORT_WPS
+    if (isVapRepurposed(vap_index)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: vap_index:%d wps runs with the private vaps only, "
+            "request ignored\n", __func__, __LINE__, vap_index);
+        return;
+    }
     wifi_util_info_print(WIFI_CTRL,"%s:%d wifi wps test vap index = %d\n",__func__, __LINE__, vap_index);
     wifi_hal_setApWpsButtonPush(vap_index);
 #endif
@@ -3230,6 +3265,11 @@ void process_wps_pin_command_event(void *data)
 
     wifi_util_info_print(WIFI_CTRL,"%s:%d wifi wps pin vap index = %d, wps_pin:%s\n",__func__, __LINE__,
                                         wps_config->vap_index, wps_config->wps_pin);
+    if (isVapRepurposed(wps_config->vap_index)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: vap_index:%d wps runs with the private vaps only, "
+            "request ignored\n", __func__, __LINE__, wps_config->vap_index);
+        return;
+    }
     wifi_hal_setApWpsPin(wps_config->vap_index, wps_config->wps_pin);
 #endif
 }
@@ -3244,6 +3284,11 @@ static void process_wps_cancel_event(void *data)
 
     INT vap_index = *(INT*)data;
 
+    if (isVapRepurposed(vap_index)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: vap_index:%d wps runs with the private vaps only, "
+            "request ignored\n", __func__, __LINE__, vap_index);
+        return;
+    }
 #ifndef EASY_MESH_NODE
     if (!isVapPrivate(vap_index)) {
         wifi_util_error_print(WIFI_CTRL,"%s:%d WPS not applicable for vap index %d, ignoring cancel\n",
@@ -4181,34 +4226,44 @@ static void process_eth_bh_status_command(bool eth_bh_status)
     wifi_ctrl_t *ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
 
     if (ctrl->eth_bh_status == eth_bh_status) {
-        wifi_util_info_print(WIFI_CTRL, "%s:%d: eth bh status not changed, ignore\n", __func__,
-            __LINE__);
+        vap_svc_t *ext_svc = get_svc_by_type(ctrl, vap_svc_type_mesh_ext);
+        bool should_run = is_sta_enabled();
+
+        if (ext_svc != NULL && ext_svc->u.ext.is_started != should_run) {
+            wifi_util_info_print(WIFI_CTRL, "EM_BH: reconciling duplicate eth=%d desired_sta=%d running=%d\n",
+                eth_bh_status, should_run, ext_svc->u.ext.is_started);
+
+            if (should_run)
+                start_extender_vaps(WIFI_ALL_RADIO_INDICES);
+            else
+                stop_extender_vaps(WIFI_ALL_RADIO_INDICES);
+        } else
+            wifi_util_info_print(WIFI_CTRL, "EM_BH: duplicate eth=%d, no service change\n", eth_bh_status);
+
         return;
     }
 
-    wifi_util_info_print(WIFI_CTRL, "%s:%d: eth bh status changed: %d\n", __func__, __LINE__,
-        eth_bh_status);
+    wifi_util_info_print(WIFI_CTRL, "%s:%d: EM_BH: eth bh status changed: %d\n", __func__, __LINE__, eth_bh_status);
 
     was_enabled = is_sta_enabled();
     ctrl->eth_bh_status = eth_bh_status;
     is_enabled = is_sta_enabled();
 
     if (was_enabled == is_enabled) {
-        wifi_util_info_print(WIFI_CTRL, "%s:%d: no sta state change, ignore\n", __func__, __LINE__);
+        wifi_util_info_print(WIFI_CTRL, "%s:%d: EM_BH: no sta state change, ignore\n", __func__, __LINE__);
         return;
     }
 
     if (is_enabled == true) {
-        wifi_util_info_print(WIFI_CTRL, "%s:%d: start mesh sta\n", __func__, __LINE__);
+        wifi_util_info_print(WIFI_CTRL, "%s:%d: EM_BH: start mesh sta\n", __func__, __LINE__);
         start_extender_vaps(WIFI_ALL_RADIO_INDICES);
     } else {
-        wifi_util_info_print(WIFI_CTRL, "%s:%d: stop mesh sta\n", __func__, __LINE__);
+        wifi_util_info_print(WIFI_CTRL, "%s:%d: EM_BH: stop mesh sta\n", __func__, __LINE__);
         stop_extender_vaps(WIFI_ALL_RADIO_INDICES);
     }
 
     ctrl->webconfig_state |= ctrl_webconfig_state_vap_mesh_sta_cfg_rsp_pending;
 }
-
 
 #define ASSOCIATED_DEVICE_DIAG_INTERVAL_MS 5000 // 5 seconds
 
@@ -4782,6 +4837,9 @@ int free_webconfig_msg_payload(wifi_event_subtype_t sub_type, webconfig_subdoc_d
     return RETURN_OK;
 }
 
+static void handle_repurposed_vap_request_event(wifi_ctrl_t *ctrl, const char *raw,
+    unsigned int len);
+
 void handle_webconfig_event(wifi_ctrl_t *ctrl, const char *raw, unsigned int len,
     wifi_event_subtype_t subtype)
 {
@@ -4819,6 +4877,37 @@ void handle_webconfig_event(wifi_ctrl_t *ctrl, const char *raw, unsigned int len
         }
 
         json = cJSON_Parse(raw);
+        if (json == NULL) {
+            wifi_util_error_print(WIFI_CTRL, "EM_BH: invalid WebConfig JSON subtype=%d\n", subtype);
+            free(data);
+            return;
+        }
+
+        // this runs on the controller event thread, alongside existing ETH backhaul policy events
+        cJSON *subdoc_name = cJSON_GetObjectItemCaseSensitive(json, "SubDocName");
+        if (cJSON_IsString(subdoc_name) && strcmp(subdoc_name->valuestring, "mesh backhaul status") == 0) {
+
+            cJSON *version = cJSON_GetObjectItemCaseSensitive(json, "Version");
+            cJSON *bh_type = cJSON_GetObjectItemCaseSensitive(json, "BackhaulType");
+            bool ethernet_active;
+
+            if (!cJSON_IsString(version) || strcmp(version->valuestring, "1.0") != 0 || !cJSON_IsString(bh_type) ||
+                (strcmp(bh_type->valuestring, "Ethernet") != 0 && strcmp(bh_type->valuestring, "Wireless") != 0)) {
+                wifi_util_error_print(WIFI_CTRL, "EM_BH: rejected backhaul status subdoc: invalid version/type\n");
+                cJSON_Delete(json);
+                free(data);
+                return;
+            }
+
+            ethernet_active = strcmp(bh_type->valuestring, "Ethernet") == 0;
+            wifi_util_info_print(WIFI_CTRL, "EM_BH: status received type=%s previous_eth=%d subtype=%d\n",
+                bh_type->valuestring, ctrl->eth_bh_status, subtype);
+
+            cJSON_Delete(json);
+            process_eth_bh_status_command(ethernet_active);
+            free(data);
+            return;
+        }
         subdoc_type = find_subdoc_type(config, json);
         cJSON_Delete(json);
         switch (subdoc_type) {
@@ -4945,6 +5034,27 @@ void handle_webconfig_event(wifi_ctrl_t *ctrl, const char *raw, unsigned int len
         process_acs_keep_out_channels_event(raw);
         break;
 
+    case wifi_event_webconfig_repurposed_vap_request:
+        handle_repurposed_vap_request_event(ctrl, raw, len);
+        break;
+
+    case wifi_event_webconfig_repurposed_vap_force_apply:
+        webconfig_hal_repurposed_vap_force_apply(ctrl);
+        break;
+
+    case wifi_event_webconfig_repurposed_vap_security: {
+        bool wpa2;
+
+        if ((raw == NULL) || (len != sizeof(wpa2))) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: invalid security event, len:%u\n", __func__,
+                __LINE__, len);
+            break;
+        }
+        memcpy(&wpa2, raw, sizeof(wpa2));
+        webconfig_hal_repurposed_vap_security_apply(ctrl, wpa2);
+        break;
+    }
+
     default:
         wifi_util_error_print(WIFI_CTRL,
             "[%s]:WIFI webconfig handler not supported this event %s\r\n", __FUNCTION__,
@@ -4954,6 +5064,53 @@ void handle_webconfig_event(wifi_ctrl_t *ctrl, const char *raw, unsigned int len
 
     free(data);
     data = NULL;
+}
+
+static void handle_repurposed_vap_request_event(wifi_ctrl_t *ctrl, const char *raw,
+    unsigned int len)
+{
+    webconfig_subdoc_data_t *data;
+    bool enable;
+    uint32_t pending;
+
+    if ((raw == NULL) || (len != sizeof(enable))) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: invalid request event, len:%u\n", __func__,
+            __LINE__, len);
+        return;
+    }
+    memcpy(&enable, raw, sizeof(enable));
+    if (!repurposed_vap_request_waited(enable)) {
+        wifi_util_info_print(WIFI_CTRL, "%s:%d: %s request of the %s subdoc refused as not applied "
+            "in time, dropped\n", __func__, __LINE__, enable ? "enable" : "disable",
+            WIFI_REPURPOSED_VAP_SUBDOC);
+        return;
+    }
+
+    data = (webconfig_subdoc_data_t *)malloc(sizeof(webconfig_subdoc_data_t));
+    if ((data == NULL) || (encode_repurposed_vap_request(ctrl, enable, data) != RETURN_OK)) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: %s request of the %s subdoc not applied\n",
+            __func__, __LINE__, enable ? "enable" : "disable", WIFI_REPURPOSED_VAP_SUBDOC);
+        repurposed_vap_request_done(enable, false);
+        free(data);
+        return;
+    }
+    wifi_util_dbg_print(WIFI_CTRL, "%s:%d: %s request of the %s subdoc: private subdoc encoded "
+        "from the applied private vaps\n", __func__, __LINE__, enable ? "enable" : "disable",
+        WIFI_REPURPOSED_VAP_SUBDOC);
+    ctrl->repurposed_request_pending = true;
+    ctrl->repurposed_request_enable = enable;
+    pending = queue_count(ctrl->vif_apply_pending_queue);
+    handle_webconfig_event(ctrl, data->u.encoded.raw, strlen(data->u.encoded.raw),
+        wifi_event_webconfig_set_data);
+    webconfig_data_free(data);
+    free(data);
+    if (ctrl->repurposed_request_pending &&
+        (queue_count(ctrl->vif_apply_pending_queue) == pending)) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: %s request of the %s subdoc not applied\n",
+            __func__, __LINE__, enable ? "enable" : "disable", WIFI_REPURPOSED_VAP_SUBDOC);
+        ctrl->repurposed_request_pending = false;
+        repurposed_vap_request_done(enable, false);
+    }
 }
 
 void handle_wifiapi_event(void *data, unsigned int len, wifi_event_subtype_t subtype)
