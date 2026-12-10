@@ -879,6 +879,7 @@ int webconfig_bus_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_encoded_data_t *data
     memset(&rdata, 0, sizeof(raw_data_t));
     rdata.data_type = bus_data_type_string;
     rdata.raw_data.bytes = (void *)data->raw;
+    rdata.raw_data_len = strlen(data->raw) + 1;
 
     wifi_util_dbg_print(WIFI_CTRL, "%s:%d:bus_event_publish_fn WIFI_WEBCONFIG_DOC_DATA_NORTH initiated\n", __func__,
             __LINE__);
@@ -972,7 +973,8 @@ bus_error_t webconfig_init_data_get_subdoc(char *event_name, raw_data_t *p_data,
         return bus_error_out_of_resources;
     }
     
-    if (ctrl->network_mode == rdk_dev_mode_type_gw) {
+    if (ctrl->network_mode == rdk_dev_mode_type_gw ||
+        ctrl->network_mode == rdk_dev_mode_type_em_colocated_node) {
         if ((sync_retries < MAX_ACSD_SYNC_TIME_WAIT)) {
             if ((is_acs_channel_updated(num_of_radios) == false) ||
                 (check_wifi_radio_sched_timeout_active_status(ctrl) == true)) {
@@ -1029,7 +1031,8 @@ bus_error_t webconfig_init_data_get_subdoc(char *event_name, raw_data_t *p_data,
         p_data->raw_data_len = str_size;
 
         webconfig_data_free(data);
-    } else if (ctrl->network_mode == rdk_dev_mode_type_ext) {
+    } else if (ctrl->network_mode == rdk_dev_mode_type_ext ||
+        ctrl->network_mode == rdk_dev_mode_type_em_node) {
         if (check_wifi_radio_sched_timeout_active_status(ctrl) == true) {
             wifi_util_dbg_print(WIFI_CTRL, "%s wifidb and cache are not synced!\n", __FUNCTION__);
             free(data);
@@ -2951,7 +2954,8 @@ void bus_subscribe_events(wifi_ctrl_t *ctrl)
     }
 #endif
 
-    if (ctrl->hotspot_status_subscribed == false) {
+    /* PODs do not provide the gateway GRE hotspot parameter. */
+    if (ctrl->dev_type != dev_subtype_pod && ctrl->hotspot_status_subscribed == false) {
         bus_error_t rc = bus_desc->bus_event_subs_fn(&ctrl->handle, WIFI_HOTSPOT_STATUS,
             hotspotStatusHandler, NULL, 0);
         if (rc == bus_error_success || rc == bus_error_subscription_already_exist) {
@@ -4470,6 +4474,7 @@ bus_error_t get_client_assoc_request_multi(char const* methodName, bus_data_prop
     char vapname[32] = { 0 };
     bm_client_assoc_req mac_addr;
     wifi_platform_property_t *prop = NULL;
+    wifi_monitor_t *mon_data = get_wifi_monitor();
 
     unsigned char *pTmp;
 
@@ -4493,6 +4498,7 @@ bus_error_t get_client_assoc_request_multi(char const* methodName, bus_data_prop
     wifi_util_dbg_print(WIFI_CTRL, "%s:%d %s,%svap_index:%d\r\n", __func__, __LINE__,
         mac_addr.mac_addr, mac_addr.if_name, vap_index);
     if (sta_map != NULL) {
+        pthread_mutex_lock(&mon_data->data_lock);
         sta = (sta_data_t *)hash_map_get(sta_map, mac_addr.mac_addr);
     } else {
         wifi_util_info_print(WIFI_CTRL, "%s:%d , sta_map is null  \n", __func__, __LINE__);
@@ -4504,15 +4510,18 @@ bus_error_t get_client_assoc_request_multi(char const* methodName, bus_data_prop
                 "%s:%d bus_namespace_publish event:%s for vap_index:%d\r\n", __func__, __LINE__,
                 ACCESSPOINT_ASSOC_REQ_EVENT, vap_index);
             memcpy(&tmp_data, &sta->assoc_frame_data.msg_data, sizeof(frame_data_t));
+            pthread_mutex_unlock(&mon_data->data_lock);
             l_data = &tmp_data;
         } else {
             wifi_util_info_print(WIFI_CTRL,
                 "%s:%d assoc req frame not found for vap_index:%d: sta_mac:%s time:%ld\r\n",
                 __func__, __LINE__, vap_index, mac_addr.mac_addr,
                 sta->assoc_frame_data.frame_timestamp);
+            pthread_mutex_unlock(&mon_data->data_lock);
             return bus_error_invalid_input;
         }
     } else {
+        pthread_mutex_unlock(&mon_data->data_lock);
         wifi_util_info_print(WIFI_CTRL, "%s:%d , sta is null  \n", __func__, __LINE__);
         return bus_error_invalid_input;
     }
@@ -4790,7 +4799,7 @@ void bus_register_handlers(wifi_ctrl_t *ctrl)
     int rc = bus_error_success;
     char *component_name = "WifiCtrl";
     int num_of_radio = getNumberRadios();
-    int num_of_vaps = getTotalNumberVAPs(NULL);
+    int num_of_vaps = getTotalNumberVAPs();
     int num_elements;
     bus_data_element_t dataElements[] = {
                                 { WIFI_WEBCONFIG_DOC_DATA_SOUTH, bus_element_type_method,

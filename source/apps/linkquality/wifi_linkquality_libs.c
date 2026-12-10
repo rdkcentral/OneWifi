@@ -55,7 +55,7 @@ static void register_station_mac_impl(const char *str)
 
     size_t slen = strlen(str) + 1;
     int rc = lq_ipc_send(LQ_IPC_MSG_REGISTER_STA, str, 1, slen);
-    wifi_util_info_print(WIFI_APPS,"%s:%d [IPC->REGISTER_STA] lq_ipc_send rc=%d\n",
+    wifi_util_dbg_print(WIFI_APPS,"%s:%d [IPC->REGISTER_STA] lq_ipc_send rc=%d\n",
         __func__, __LINE__, rc);
 
 }
@@ -65,7 +65,7 @@ static void unregister_station_mac_impl(const char *str)
 
     size_t slen = strlen(str) + 1;
     int rc = lq_ipc_send(LQ_IPC_MSG_UNREGISTER_STA, str, 1, slen);
-    wifi_util_info_print(WIFI_APPS,"%s:%d [IPC->UNREGISTER_STA] lq_ipc_send rc=%d\n",
+    wifi_util_dbg_print(WIFI_APPS,"%s:%d [IPC->UNREGISTER_STA] lq_ipc_send rc=%d\n",
         __func__, __LINE__, rc);
 }
 
@@ -75,7 +75,7 @@ static int disconnect_link_stats_impl(stats_arg_t *stats)
 {
     int rc = lq_ipc_send(LQ_IPC_MSG_RAPID_DISCONNECT, stats, 1,
                          sizeof(stats_arg_t));
-    wifi_util_info_print(WIFI_APPS,"%s:%d [IPC->RAPID_DISCONNECT] lq_ipc_send rc=%d\n",
+    wifi_util_dbg_print(WIFI_APPS,"%s:%d [IPC->RAPID_DISCONNECT] lq_ipc_send rc=%d\n",
         __func__, __LINE__, rc);
     return rc;
 }
@@ -85,7 +85,7 @@ static int reinit_link_metrics_impl(server_arg_t *arg)
 {
 
     int rc = lq_ipc_send(LQ_IPC_MSG_REINIT_METRICS, arg, 1,sizeof(server_arg_t));
-    wifi_util_info_print(WIFI_APPS,"%s:%d [IPC->REINIT_METRICS] lq_ipc_send rc=%d\n",
+    wifi_util_dbg_print(WIFI_APPS,"%s:%d [IPC->REINIT_METRICS] lq_ipc_send rc=%d\n",
         __func__, __LINE__, rc);
     return rc;
 }
@@ -95,7 +95,7 @@ static int remove_link_stats_impl(stats_arg_t *stats)
 {
 
     int rc = lq_ipc_send(LQ_IPC_MSG_DISCONNECT, stats, 1,sizeof(stats_arg_t));
-    wifi_util_info_print(WIFI_APPS,"%s:%d [IPC->DISCONNECT] lq_ipc_send rc=%d\n",
+    wifi_util_dbg_print(WIFI_APPS,"%s:%d [IPC->DISCONNECT] lq_ipc_send rc=%d\n",
         __func__, __LINE__, rc);
     return rc;
 }
@@ -105,18 +105,13 @@ static int remove_link_stats_impl(stats_arg_t *stats)
 static int vap_down_link_stats_impl(stats_arg_t *stats)
 {
     int rc = lq_ipc_send(LQ_IPC_MSG_VAP_DOWN, stats, 1, sizeof(stats_arg_t));
-    wifi_util_info_print(WIFI_APPS,"VAP-DOWN-DBG %s:%d [IPC->VAP_DOWN] mac=%s vap=%u rc=%d\n",
+    wifi_util_dbg_print(WIFI_APPS,"VAP-DOWN-DBG %s:%d [IPC->VAP_DOWN] mac=%s vap=%u rc=%d\n",
         __func__, __LINE__, stats->mac_str, stats->vap_index, rc);
     return rc;
 }
 
 //#ifndef ONEWIFI_RDKB_APP_SUPPORT
 #if defined(_PLATFORM_BANANAPI_R4_) || !defined(ONEWIFI_RDKB_APP_SUPPORT)
-static int vap_down_link_stats_rpi(stats_arg_t *stats)
-{
-    (void)stats;
-    return 0;
-}
 
 static int periodic_caffinity_stats_update_rpi(stats_arg_t *stats, int len)
 {
@@ -210,7 +205,7 @@ wifi_lq_descriptor_t* get_lq_descriptor()
     static wifi_lq_descriptor_t desc;
 
     if (!initialized) {
-#if !defined(_PLATFORM_BANANAPI_R4_) &&  (defined(ONEWIFI_RDKB_APP_SUPPORT) || defined(_GREXT02ACTS_PRODUCT_REQ_))
+#if !defined(_PLATFORM_BANANAPI_R4_) &&  (defined(ONEWIFI_RDKB_APP_SUPPORT) || defined(_MERCURY_PRODUCT_REQ_))
         desc.periodic_caffinity_stats_update_fn = periodic_caffinity_stats_update_impl;
         desc.register_station_mac_fn            = register_station_mac_impl;
         desc.unregister_station_mac_fn          = unregister_station_mac_impl;
@@ -235,7 +230,7 @@ wifi_lq_descriptor_t* get_lq_descriptor()
         desc.get_link_metrics_fn                = get_link_metrics;
         desc.set_quality_flags_fn               = set_quality_flags;
         desc.get_quality_flags_fn               = get_quality_flags;
-        desc.vap_down_link_stats_fn             = vap_down_link_stats_rpi;
+        desc.vap_down_link_stats_fn = NULL;
 #endif
         initialized = true;
     }
