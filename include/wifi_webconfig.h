@@ -264,6 +264,9 @@ typedef struct {
         webconfig_subdoc_decoded_data_t decoded;
         webconfig_subdoc_encoded_data_t encoded;
     } u;
+    /* Id of the request that produced this data; carried through the ctrl and
+     * apply-pending queues so completion can be matched to its waiter. */
+    unsigned int req_id;
 } webconfig_subdoc_data_t;
 
 struct webconfig;
