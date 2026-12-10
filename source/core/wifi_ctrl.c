@@ -2034,6 +2034,8 @@ int start_wifi_ctrl(wifi_ctrl_t *ctrl)
     init_wifi_mld_groups();
 #endif
 
+    init_repurposed_vap_config();
+
     start_wifi_services();
 
     ctrl->webconfig_state = ctrl_webconfig_state_vap_all_cfg_rsp_pending;
@@ -2971,6 +2973,9 @@ bool get_wifi_public_vap_enable_status(void)
         }
 
         for (j = 0; j < vap_map->num_vaps; j++) {
+            if (isVapRepurposed(vap_map->vap_array[j].vap_index)) {
+                continue;
+            }
             if ((isVapHotspotOpen(vap_map->vap_array[j].vap_index) == TRUE)
                 || (isVapHotspotSecure(vap_map->vap_array[j].vap_index) == TRUE)) {
 
@@ -3083,6 +3088,10 @@ wei_rfc_dml_parameters_t *get_ctrl_wei_rfc_parameters(void)
 wifi_rfc_dml_parameters_t *get_ctrl_rfc_parameters(void)
 {
     wifi_mgr_t *g_wifi_mgr = get_wifimgr_obj();
+    g_wifi_mgr->ctrl.rfc_params.repurposed_vap_enable =
+        g_wifi_mgr->rfc_dml_parameters.repurposed_vap_enable;
+    g_wifi_mgr->ctrl.rfc_params.repurposed_vap_security_mode =
+        g_wifi_mgr->rfc_dml_parameters.repurposed_vap_security_mode;
     g_wifi_mgr->ctrl.rfc_params.wifipasspoint_rfc =
         g_wifi_mgr->rfc_dml_parameters.wifipasspoint_rfc;
     g_wifi_mgr->ctrl.rfc_params.wifiinterworking_rfc =
@@ -3438,6 +3447,36 @@ UINT getApFromRadioIndex(UINT radioIndex, char* vap_prefix)
     }
     wifi_util_dbg_print(WIFI_CTRL,"getApFromRadioIndex not recognised for radioIndex %u!!!\n", radioIndex);
     return 0;
+}
+
+int getRepurposeTargetVapIndex(void)
+{
+    return convert_vap_name_to_index(&(get_wifimgr_obj())->hal_cap.wifi_prop,
+        VAP_PREFIX_HOTSPOT_SECURE "_2g");
+}
+
+bool isVapRepurposeTarget(unsigned int vap_index)
+{
+    int target = getRepurposeTargetVapIndex();
+
+    return (target >= 0) && (vap_index == (unsigned int)target);
+}
+
+bool isVapRepurposed(unsigned int vap_index)
+{
+    wifi_vap_info_t *vap;
+
+    if (!isVapRepurposeTarget(vap_index)) {
+        return false;
+    }
+    vap = get_wifidb_vap_parameters(vap_index);
+    return (vap != NULL) &&
+        (strcmp(vap->repurposed_vap_name, WIFI_REPURPOSED_PRIVATE_2G_NAME) == 0);
+}
+
+bool isVapPrivateNetwork(unsigned int vap_index)
+{
+    return isVapPrivate(vap_index) || isVapRepurposed(vap_index);
 }
 
 BOOL isVapPrivate(UINT apIndex)
