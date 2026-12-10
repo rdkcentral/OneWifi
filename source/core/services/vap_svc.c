@@ -356,6 +356,11 @@ vap_svc_t *get_svc_by_name(wifi_ctrl_t *ct, char *vap_name)
         type = vap_svc_type_private;
     } else if (strstr(vap_name, "lnf") != NULL) {
         type = vap_svc_type_private;
+#ifdef UWM_CTRL_WPS_SUPPORT
+    } else if (strncmp(vap_name, VAP_PREFIX_ONBOARDING, strlen(VAP_PREFIX_ONBOARDING)) == 0) {
+        // Dedicated onboarding: dedicated VAPs for Extender onboarding during WPS
+        type = vap_svc_type_private;
+#endif /* UWM_CTRL_WPS_SUPPORT */
     } else if (strstr(vap_name, "xfinity") != NULL) {
         type = vap_svc_type_public;
     } else if (strstr(vap_name, "hotspot") != NULL) {
