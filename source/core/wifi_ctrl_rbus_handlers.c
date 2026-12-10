@@ -854,6 +854,30 @@ int notify_wifi_sec_mode_enabled(wifi_ctrl_t *ctrl, int ap_index, char *old_mode
     return RETURN_OK;
 }
 
+int notify_repurposed_vap_param(wifi_ctrl_t *ctrl, const char *name, bool value)
+{
+    bus_error_t rc;
+    char str[128];
+
+    if (ctrl == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: NULL Pointer \n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    snprintf(str, sizeof(str), "%s,16,%s,%s,3", name, value ? "true" : "false",
+        value ? "false" : "true");
+
+    wifi_util_dbg_print(WIFI_CTRL, "%s:%d: sending str %s as notification to "
+        "WIFI_NOTIFY_SYNC_COMPONENT\n", __func__, __LINE__, str);
+    rc = get_bus_descriptor()->bus_set_string_fn(&ctrl->handle, WIFI_NOTIFY_SYNC_COMPONENT, str);
+    if (rc != bus_error_success) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: bus: bus_set_string_fn Failed %d\n", __func__,
+            __LINE__, rc);
+        return RETURN_ERR;
+    }
+    return RETURN_OK;
+}
+
 int webconfig_bus_apply_for_dml_thread_update(wifi_ctrl_t *ctrl,
     webconfig_subdoc_encoded_data_t *data)
 {
@@ -4630,6 +4654,15 @@ bus_error_t set_force_vap_apply(char *name, raw_data_t *p_data, bus_user_data_t 
     }
 
     ret = sscanf(name, "Device.WiFi.AccessPoint.%d.ForceApply", &idx);
+    if ((ret == 1) && (idx > 0) && isVapRepurposed(idx - 1)) {
+        wifi_util_info_print(WIFI_CTRL, "%s:%d: %s: repurposed vap created again\n", __func__,
+            __LINE__, name);
+        if (push_event_to_ctrl_queue(&idx, sizeof(idx), wifi_event_type_webconfig,
+                wifi_event_webconfig_repurposed_vap_force_apply, NULL) != RETURN_OK) {
+            return bus_error_general;
+        }
+        return bus_error_success;
+    }
     if (ret == 1 && idx > 0 && idx <= num_of_radios * MAX_NUM_VAP_PER_RADIO) {
         data = (webconfig_subdoc_data_t *)malloc(sizeof(webconfig_subdoc_data_t));
         if (data == NULL) {
@@ -4679,6 +4712,142 @@ bus_error_t set_force_vap_apply(char *name, raw_data_t *p_data, bus_user_data_t 
     wifi_util_error_print(WIFI_CTRL, "%s:%d Invalid name : %s\r\n", __func__, __LINE__, name);
 
     return bus_error_invalid_input;
+}
+
+int set_repurposed_vap_enable(bool enable)
+{
+    wifi_ctrl_t *ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
+    webconfig_subdoc_data_t *data;
+
+    if (getRepurposeTargetVapIndex() < 0) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: no vap to repurpose\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    data = (webconfig_subdoc_data_t *)malloc(sizeof(webconfig_subdoc_data_t));
+    if (data == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: Malloc failed for name %s\n", __func__, __LINE__,
+            WIFI_REPURPOSED_VAP_ENABLE);
+        return RETURN_ERR;
+    }
+
+    wifi_util_info_print(WIFI_CTRL, "%s:%d: %s set to %d, target vap_index:%d\n", __func__,
+        __LINE__, WIFI_REPURPOSED_VAP_ENABLE, enable, getRepurposeTargetVapIndex());
+    if (encode_repurposed_vap_request(ctrl, enable, data) != RETURN_OK) {
+        free(data);
+        return RETURN_ERR;
+    }
+
+    push_event_to_ctrl_queue(data->u.encoded.raw, strlen(data->u.encoded.raw),
+        wifi_event_type_webconfig, wifi_event_webconfig_set_data, NULL);
+    webconfig_data_free(data);
+    free(data);
+
+    return RETURN_OK;
+}
+
+int encode_repurposed_vap_request(wifi_ctrl_t *ctrl, bool enable, webconfig_subdoc_data_t *data)
+{
+    webconfig_init_subdoc_data(data);
+    data->u.decoded.repurposed_vap = enable ? webconfig_repurposed_vap_enable : webconfig_repurposed_vap_disable;
+    if (webconfig_encode(&ctrl->webconfig, data, webconfig_subdoc_type_private) != webconfig_error_none) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: Error in encoding private subdoc\n", __func__, __LINE__);
+        webconfig_data_free(data);
+        return RETURN_ERR;
+    }
+    return RETURN_OK;
+}
+
+static struct {
+    pthread_once_t once;
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+    bool waiting;
+    bool enable;
+    bool done;
+    bool applied;
+} g_repurposed_request = { .once = PTHREAD_ONCE_INIT, .lock = PTHREAD_MUTEX_INITIALIZER };
+
+static void repurposed_vap_request_init(void)
+{
+    pthread_condattr_t attr;
+
+    pthread_condattr_init(&attr);
+    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    pthread_cond_init(&g_repurposed_request.cond, &attr);
+    pthread_condattr_destroy(&attr);
+}
+
+int apply_repurposed_vap_request(bool enable, unsigned int timeout_sec)
+{
+    struct timespec ts;
+    int ret;
+
+    pthread_once(&g_repurposed_request.once, repurposed_vap_request_init);
+    pthread_mutex_lock(&g_repurposed_request.lock);
+    g_repurposed_request.waiting = true;
+    g_repurposed_request.enable = enable;
+    g_repurposed_request.done = false;
+    pthread_mutex_unlock(&g_repurposed_request.lock);
+
+    if (push_event_to_ctrl_queue(&enable, sizeof(enable), wifi_event_type_webconfig,
+            wifi_event_webconfig_repurposed_vap_request, NULL) != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: %s request not queued\n", __func__, __LINE__,
+            enable ? "enable" : "disable");
+        pthread_mutex_lock(&g_repurposed_request.lock);
+        g_repurposed_request.waiting = false;
+        pthread_mutex_unlock(&g_repurposed_request.lock);
+        return RETURN_ERR;
+    }
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    ts.tv_sec += timeout_sec;
+    pthread_mutex_lock(&g_repurposed_request.lock);
+    while (!g_repurposed_request.done) {
+        if (pthread_cond_timedwait(&g_repurposed_request.cond, &g_repurposed_request.lock,
+                &ts) != 0) {
+            break;
+        }
+    }
+    if (!g_repurposed_request.done) {
+        ret = ETIMEDOUT;
+    } else {
+        ret = g_repurposed_request.applied ? RETURN_OK : RETURN_ERR;
+    }
+    g_repurposed_request.waiting = false;
+    pthread_mutex_unlock(&g_repurposed_request.lock);
+
+    wifi_util_info_print(WIFI_CTRL, "%s:%d: %s request of the %s subdoc: %s\n", __func__, __LINE__,
+        enable ? "enable" : "disable", WIFI_REPURPOSED_VAP_SUBDOC,
+        (ret == RETURN_OK)     ? "applied" :
+            (ret == ETIMEDOUT) ? "not applied in time" :
+                                 "failed");
+    return ret;
+}
+
+bool repurposed_vap_request_waited(bool enable)
+{
+    bool waited;
+
+    pthread_once(&g_repurposed_request.once, repurposed_vap_request_init);
+    pthread_mutex_lock(&g_repurposed_request.lock);
+    waited = g_repurposed_request.waiting && !g_repurposed_request.done &&
+        (g_repurposed_request.enable == enable);
+    pthread_mutex_unlock(&g_repurposed_request.lock);
+    return waited;
+}
+
+void repurposed_vap_request_done(bool enable, bool applied)
+{
+    pthread_once(&g_repurposed_request.once, repurposed_vap_request_init);
+    pthread_mutex_lock(&g_repurposed_request.lock);
+    if (g_repurposed_request.waiting && !g_repurposed_request.done &&
+        (g_repurposed_request.enable == enable)) {
+        g_repurposed_request.done = true;
+        g_repurposed_request.applied = applied;
+        pthread_cond_signal(&g_repurposed_request.cond);
+    }
+    pthread_mutex_unlock(&g_repurposed_request.lock);
 }
 
 void register_endpoint_components(wifi_ctrl_t *ctrl)

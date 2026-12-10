@@ -2152,6 +2152,50 @@ webconfig_error_t encode_mac_object(rdk_wifi_vap_info_t *rdk_vap_info, cJSON *ob
     return webconfig_error_none;
 }
 
+webconfig_error_t encode_repurposed_vap_object(webconfig_repurposed_vap_t config,
+    const wifi_vap_info_t *vap_info, const rdk_wifi_vap_info_t *rdk_vap_info, cJSON *json)
+{
+    cJSON *obj, *vap_obj;
+
+    if (json == NULL) {
+        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: NULL pointer\n", __func__, __LINE__);
+        return webconfig_error_encode;
+    }
+
+    if (config == webconfig_repurposed_vap_unchanged) {
+        return webconfig_error_none;
+    }
+
+    obj = cJSON_CreateObject();
+    cJSON_AddItemToObject(json, WIFI_REPURPOSED_VAP_OBJECT, obj);
+    cJSON_AddBoolToObject(obj, "Enabled", config == webconfig_repurposed_vap_enable);
+    wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d: %s Enabled:%d\n", __func__, __LINE__,
+        WIFI_REPURPOSED_VAP_OBJECT, config == webconfig_repurposed_vap_enable);
+
+    if (config == webconfig_repurposed_vap_enable) {
+        if ((vap_info == NULL) || (rdk_vap_info == NULL)) {
+            wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: NULL vap pointer\n", __func__, __LINE__);
+            return webconfig_error_encode;
+        }
+        vap_obj = cJSON_CreateObject();
+        cJSON_AddItemToObject(obj, "VapConfig", vap_obj);
+        if (encode_private_vap_object(vap_info, rdk_vap_info, vap_obj) != webconfig_error_none) {
+            wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Failed to encode %s\n", __func__,
+                __LINE__, vap_info->vap_name);
+            return webconfig_error_encode;
+        }
+#ifdef FEATURE_SUPPORT_WPS
+        if (cJSON_GetObjectItem(vap_obj, "WpsConfigMethodsEnabled") == NULL) {
+            cJSON_AddNumberToObject(vap_obj, "WpsConfigMethodsEnabled",
+                vap_info->u.bss_info.wps.methods);
+            cJSON_AddStringToObject(vap_obj, "WpsConfigPin", vap_info->u.bss_info.wps.pin);
+        }
+#endif
+    }
+
+    return webconfig_error_none;
+}
+
 webconfig_error_t encode_levl_object(const levl_config_t *levl, cJSON *levl_obj)
 {
     if ((levl == NULL) || (levl_obj == NULL)) {
