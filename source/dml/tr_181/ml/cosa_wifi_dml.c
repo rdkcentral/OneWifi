@@ -606,7 +606,17 @@ WiFi_GetParamUlongValue
     if( AnscEqualString(ParamName, "Status", TRUE))
     {
         UINT numOfRadios = get_num_radio_dml();
-        *puLong = numOfRadios;
+        wifi_radio_operationParam_t *radioParam;
+        BOOL anyRadioUp = FALSE;
+
+        for (UINT index = 0; index < numOfRadios; index++) {
+            radioParam = get_dml_radio_operation_param(index);
+            if (radioParam != NULL && radioParam->enable) {
+                anyRadioUp = TRUE; /* Up */
+                break;
+            }
+        }
+        *puLong = anyRadioUp ? 2 : 1; /* 2 = Up, 1 = Down */
         return TRUE;
     }
 
