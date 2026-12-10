@@ -35,6 +35,7 @@
 #ifdef WEBCONFIG_TESTS_OVER_QUEUE
 #include "wifi_webconfig_consumer.h"
 #endif
+#include <fcntl.h>
 #define OW_CONF_BARRIER_TIMEOUT_MSEC (60 * 1000)
 #define SSID_MAX_LEN (64)
 #define KEY_MAX_LEN (256)
@@ -2034,7 +2035,7 @@ static int l2net_release_wifi_members(wifi_ccsp_desc_t *ccsp, int instance, cons
 {
     char name[64], value[256];
     bool present, listed, others;
-    FILE *fp;
+    int fd;
 
     if (l2net_get_wifi_members(ccsp, instance, value, sizeof(value), &present) != RETURN_OK) {
         return RETURN_ERR;
@@ -2055,9 +2056,9 @@ static int l2net_release_wifi_members(wifi_ccsp_desc_t *ccsp, int instance, cons
         wifi_util_error_print(WIFI_CTRL, "%s:%d: failed to delete %s\n", __func__, __LINE__, name);
         return RETURN_ERR;
     }
-    fp = fopen(REPURPOSED_L2NET_RELEASED_FILE, "w");
-    if (fp != NULL) {
-        fclose(fp);
+    fd = open(REPURPOSED_L2NET_RELEASED_FILE, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        close(fd);
     }
     return RETURN_OK;
 }
@@ -2256,7 +2257,7 @@ int init_repurposed_vap_config(void)
 {
     wifi_mgr_t *mgr = get_wifimgr_obj();
     int vap_index = getRepurposeTargetVapIndex();
-    wifi_vap_info_t vap_info;
+    wifi_vap_info_t vap_info, *cache;
 
     mgr->ctrl.repurposed_vap_status = get_wifi_db_rfc_parameters()->repurposed_vap_enable;
 
@@ -2267,8 +2268,10 @@ int init_repurposed_vap_config(void)
         return RETURN_OK;
     }
 
-    if (derive_repurposed_vap_config(&mgr->hal_cap.wifi_prop, mgr->radio_config,
-            repurposed_vap_wpa2_get(), &vap_info) != webconfig_error_none) {
+    cache = get_wifidb_vap_parameters(vap_index);
+    if ((cache == NULL) ||
+        (derive_repurposed_vap_config(&mgr->hal_cap.wifi_prop, mgr->radio_config, repurposed_vap_wpa2_get(),
+             &vap_info) != webconfig_error_none)) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d stays a hotspot\n", __func__,
             __LINE__, vap_index);
         sync_repurposed_vap_bridge_members(false);
@@ -2283,7 +2286,7 @@ int init_repurposed_vap_config(void)
     }
 
     pthread_mutex_lock(&mgr->data_cache_lock);
-    memcpy(get_wifidb_vap_parameters(vap_index), &vap_info, sizeof(wifi_vap_info_t));
+    memcpy(cache, &vap_info, sizeof(wifi_vap_info_t));
     pthread_mutex_unlock(&mgr->data_cache_lock);
     sync_repurposed_vap_acl(vap_index, false);
 
@@ -2299,10 +2302,13 @@ static int webconfig_hal_repurposed_vap_restore(wifi_ctrl_t *ctrl, int vap_index
     wifi_vap_info_map_t *map;
     rdk_wifi_vap_info_t rdk_vap_info;
     vap_svc_t *svc = get_svc_by_type(ctrl, vap_svc_type_public);
+    wifi_vap_info_t *vap_cache = get_wifidb_vap_parameters(vap_index);
+    rdk_wifi_vap_info_t *rdk_cache = get_wifidb_rdk_vap_info(vap_index);
     unsigned int tunnel_status = DEVICE_TUNNEL_DOWN;
     int ret;
 
-    if ((svc == NULL) || (wifidb_reload_wifi_vap_config(getVAPName(vap_index)) != RETURN_OK)) {
+    if ((svc == NULL) || (vap_cache == NULL) || (rdk_cache == NULL) ||
+        (wifidb_reload_wifi_vap_config(getVAPName(vap_index)) != RETURN_OK)) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d hotspot config not restored\n",
             __func__, __LINE__, vap_index);
         return RETURN_ERR;
@@ -2313,8 +2319,8 @@ static int webconfig_hal_repurposed_vap_restore(wifi_ctrl_t *ctrl, int vap_index
         return RETURN_ERR;
     }
     map->num_vaps = 1;
-    memcpy(&map->vap_array[0], get_wifidb_vap_parameters(vap_index), sizeof(wifi_vap_info_t));
-    memcpy(&rdk_vap_info, get_wifidb_rdk_vap_info(vap_index), sizeof(rdk_vap_info));
+    memcpy(&map->vap_array[0], vap_cache, sizeof(wifi_vap_info_t));
+    memcpy(&rdk_vap_info, rdk_cache, sizeof(rdk_vap_info));
 
     bus_get_vap_init_parameter(WIFI_DEVICE_TUNNEL_STATUS, &tunnel_status);
     map->vap_array[0].u.bss_info.enabled = (tunnel_status == DEVICE_TUNNEL_UP) &&
@@ -2342,7 +2348,7 @@ static int repurposed_vap_apply(wifi_ctrl_t *ctrl, bool enable, const wifi_vap_i
     wifi_mgr_t *mgr = get_wifimgr_obj();
     int vap_index = getRepurposeTargetVapIndex();
     wifi_vap_info_map_t *map;
-    rdk_wifi_vap_info_t rdk_vap_info;
+    rdk_wifi_vap_info_t rdk_vap_info, *rdk_cache;
     vap_svc_t *svc = get_svc_by_type(ctrl, vap_svc_type_private);
     bool repurposed;
     int ret;
@@ -2359,12 +2365,13 @@ static int repurposed_vap_apply(wifi_ctrl_t *ctrl, bool enable, const wifi_vap_i
     }
 
     map = (wifi_vap_info_map_t *)calloc(1, sizeof(wifi_vap_info_map_t));
-    if ((map == NULL) || (svc == NULL)) {
+    rdk_cache = get_wifidb_rdk_vap_info(vap_index);
+    if ((map == NULL) || (svc == NULL) || (rdk_cache == NULL)) {
         free(map);
         return RETURN_ERR;
     }
     map->num_vaps = 1;
-    memcpy(&rdk_vap_info, get_wifidb_rdk_vap_info(vap_index), sizeof(rdk_vap_info));
+    memcpy(&rdk_vap_info, rdk_cache, sizeof(rdk_vap_info));
 #if defined(_WNXL11BWL_PRODUCT_REQ_)
     force |= !rdk_vap_info.exists;
 #endif
@@ -2511,7 +2518,7 @@ static int webconfig_hal_repurposed_vap_request_apply(wifi_ctrl_t *ctrl,
     bool enable = rfc_param->repurposed_vap_enable;
     const wifi_vap_info_t *vap_config = NULL;
     bool applied;
-    int ret;
+    int ret, array_index;
 
     if ((data->repurposed_vap == webconfig_repurposed_vap_unchanged) && !enable &&
         !ctrl->repurposed_security_converted && ((vap_index < 0) || !isVapRepurposed(vap_index))) {
@@ -2523,8 +2530,12 @@ static int webconfig_hal_repurposed_vap_request_apply(wifi_ctrl_t *ctrl,
         return RETURN_OK;
     }
     if ((data->repurposed_vap == webconfig_repurposed_vap_enable) && (vap_index >= 0)) {
-        vap_config = &data->radios[getRadioIndexFromAp(vap_index)].vaps.vap_map.vap_array[
-            convert_vap_index_to_vap_array_index(&data->hal_cap.wifi_prop, vap_index)];
+        array_index = convert_vap_index_to_vap_array_index(&data->hal_cap.wifi_prop, vap_index);
+        if (array_index < 0) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d not in the request\n", __func__, __LINE__, vap_index);
+            return RETURN_ERR;
+        }
+        vap_config = &data->radios[getRadioIndexFromAp(vap_index)].vaps.vap_map.vap_array[array_index];
     }
 
     applied = (vap_index >= 0) && isVapRepurposed(vap_index);
@@ -2890,22 +2901,27 @@ static int webconfig_repurposed_vap_acl_fold(webconfig_subdoc_decoded_data_t *da
     hash_map_t *acl_map;
     mac_addr_str_t mac_str;
     char *vap_name, *private_vap_name;
+    int radio_index, array_index, private_radio_index, private_array_index;
 
     if ((vap_index < 0) || (isVapRepurposed(vap_index) == false)) {
         return RETURN_OK;
     }
     vap_name = getVAPName(vap_index);
     private_vap_name = getVAPName(getPrivateApFromRadioIndex(getRadioIndexFromAp(vap_index)));
-    new_config = &data->radios[convert_vap_name_to_radio_array_index(&mgr->hal_cap.wifi_prop, vap_name)]
-                      .vaps.rdk_vap_array[convert_vap_name_to_array_index(&mgr->hal_cap.wifi_prop, vap_name)];
+    radio_index = convert_vap_name_to_radio_array_index(&mgr->hal_cap.wifi_prop, vap_name);
+    array_index = convert_vap_name_to_array_index(&mgr->hal_cap.wifi_prop, vap_name);
+    private_radio_index = convert_vap_name_to_radio_array_index(&mgr->hal_cap.wifi_prop, private_vap_name);
+    private_array_index = convert_vap_name_to_array_index(&mgr->hal_cap.wifi_prop, private_vap_name);
     current_config = get_wifidb_rdk_vap_info(vap_index);
-    new_private = &data->radios[convert_vap_name_to_radio_array_index(&mgr->hal_cap.wifi_prop,
-        private_vap_name)].vaps.rdk_vap_array[convert_vap_name_to_array_index(&mgr->hal_cap.wifi_prop,
-        private_vap_name)];
     current_private = get_wifidb_rdk_vap_info(convert_vap_name_to_index(&mgr->hal_cap.wifi_prop,
         private_vap_name));
-    if ((current_config == NULL) || (current_private == NULL) ||
-        (new_config->acl_map == current_config->acl_map)) {
+    if ((radio_index < 0) || (array_index < 0) || (private_radio_index < 0) || (private_array_index < 0) ||
+        (current_config == NULL) || (current_private == NULL)) {
+        return RETURN_OK;
+    }
+    new_config = &data->radios[radio_index].vaps.rdk_vap_array[array_index];
+    new_private = &data->radios[private_radio_index].vaps.rdk_vap_array[private_array_index];
+    if (new_config->acl_map == current_config->acl_map) {
         return RETURN_OK;
     }
 

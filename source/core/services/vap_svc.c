@@ -27,6 +27,13 @@
 #include "wifi_util.h"
 #include "vap_svc.h"
 
+#include "util.h"
+
+#ifdef NL80211_ACL
+extern INT wifi_hal_addApAclDevice(INT apIndex, CHAR *DeviceMacAddress);
+extern INT wifi_hal_delApAclDevice(INT apIndex, CHAR *DeviceMacAddress);
+#endif
+
 struct vap_svc *svc;
 
 int svc_init(vap_svc_t *svc, vap_svc_type_t type)

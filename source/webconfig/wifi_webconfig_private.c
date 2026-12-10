@@ -22,12 +22,13 @@
 #include <stdarg.h>
 #include <pthread.h>
 #include <unistd.h>
-#include <fcntl.h>
-#include <sys/stat.h>
 #include "collection.h"
 #include "wifi_webconfig.h"
 #include "wifi_util.h"
 #include "wifi_ctrl.h"
+
+#include <fcntl.h>
+#include <sys/stat.h>
 
 webconfig_subdoc_object_t   private_objects[3] = {
     { webconfig_subdoc_object_type_version, "Version" },

@@ -4819,9 +4819,9 @@ int apply_repurposed_vap_request(bool enable, unsigned int timeout_sec)
 
     wifi_util_info_print(WIFI_CTRL, "%s:%d: %s request of the %s subdoc: %s\n", __func__, __LINE__,
         enable ? "enable" : "disable", WIFI_REPURPOSED_VAP_SUBDOC,
-        (ret == RETURN_OK) ? "applied" :
-        (ret == ETIMEDOUT) ? "not applied in time" :
-        "failed");
+        (ret == RETURN_OK)     ? "applied" :
+            (ret == ETIMEDOUT) ? "not applied in time" :
+                                 "failed");
     return ret;
 }
 

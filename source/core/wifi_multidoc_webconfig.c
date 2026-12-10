@@ -24,6 +24,7 @@
 #endif
 
 #include <errno.h>
+
 #include "wifi_ctrl.h"
 #include "wifi_mgr.h"
 #include "bus.h"
