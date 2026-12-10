@@ -97,7 +97,7 @@ extern "C" {
 
 #define MAX_HOTSPOT_BLOB_SET_TIMEOUT             100
 #ifndef MAX_REPURPOSED_VAP_BLOB_APPLY_TIMEOUT
-#define MAX_REPURPOSED_VAP_BLOB_APPLY_TIMEOUT 80
+#define MAX_REPURPOSED_VAP_BLOB_APPLY_TIMEOUT    80
 #endif
 #define MAX_WEBCONFIG_HOTSPOT_BLOB_SET_TIMEOUT   120
 #define MAX_VAP_RE_CFG_APPLY_RETRY     2
@@ -307,11 +307,11 @@ typedef struct wifi_ctrl {
     bool                hotspot_client_dhcp_failure_subscribed;
     bool                multiap_sta_enabled;
     int                 multiap_timer_id;
-    bool repurposed_vap_status;
-    bool repurposed_security_converted;
+    bool                repurposed_vap_status;
+    bool                repurposed_security_converted;
     repurposed_vap_security_mode_t repurposed_security_original[MAX_VAP];
-    bool repurposed_request_pending;
-    bool repurposed_request_enable;
+    bool                repurposed_request_pending;
+    bool                repurposed_request_enable;
 } wifi_ctrl_t;
 
 

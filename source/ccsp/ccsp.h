@@ -73,7 +73,7 @@ typedef struct {
     psm_get_value_t                   psm_get_value_fn;
     psm_set_value_t                   psm_set_value_fn;
     get_partner_id_t                  get_partner_id_fn;
-    psm_del_value_t psm_del_value_fn;
+    psm_del_value_t                   psm_del_value_fn;
 } wifi_ccsp_desc_t;
 
 typedef struct {

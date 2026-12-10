@@ -9292,12 +9292,11 @@ Security_SetParamStringValue
 
     if (isVapRepurposed(instance_number - 1) &&
         (AnscEqualString(ParamName, "KeyPassphrase", TRUE) ||
-            AnscEqualString(ParamName, "X_COMCAST-COM_KeyPassphrase", TRUE) ||
-            AnscEqualString(ParamName, "PreSharedKey", TRUE) || AnscEqualString(ParamName, "SAEPassphrase", TRUE))) {
-        wifi_util_error_print(WIFI_DMCLI,
-            "%s:%d: %s %s rejected: the repurposed vap has the "
-            "passphrase of the private vaps\n",
-            __func__, __LINE__, vapInfo->vap_name, ParamName);
+         AnscEqualString(ParamName, "X_COMCAST-COM_KeyPassphrase", TRUE) ||
+         AnscEqualString(ParamName, "PreSharedKey", TRUE) ||
+         AnscEqualString(ParamName, "SAEPassphrase", TRUE))) {
+        wifi_util_error_print(WIFI_DMCLI, "%s:%d: %s %s rejected: the repurposed vap has the "
+            "passphrase of the private vaps\n", __func__, __LINE__, vapInfo->vap_name, ParamName);
         return FALSE;
     }
 
@@ -21523,7 +21522,13 @@ TCM_SetParamBoolValue
     return:     TRUE if succeeded.
 
 **********************************************************************/
-BOOL Repurposed2GVap_GetParamBoolValue(ANSC_HANDLE hInsContext, char *ParamName, BOOL *pBool)
+BOOL
+Repurposed2GVap_GetParamBoolValue
+    (
+        ANSC_HANDLE                 hInsContext,
+        char*                       ParamName,
+        BOOL*                       pBool
+    )
 {
     UNREFERENCED_PARAMETER(hInsContext);
 
@@ -21575,7 +21580,13 @@ BOOL Repurposed2GVap_GetParamBoolValue(ANSC_HANDLE hInsContext, char *ParamName,
     return:     TRUE if succeeded.
 
 **********************************************************************/
-BOOL Repurposed2GVap_SetParamBoolValue(ANSC_HANDLE hInsContext, char *ParamName, BOOL bValue)
+BOOL
+Repurposed2GVap_SetParamBoolValue
+    (
+        ANSC_HANDLE                 hInsContext,
+        char*                       ParamName,
+        BOOL                        bValue
+    )
 {
     UNREFERENCED_PARAMETER(hInsContext);
 
@@ -21624,7 +21635,13 @@ BOOL Repurposed2GVap_SetParamBoolValue(ANSC_HANDLE hInsContext, char *ParamName,
 
 **********************************************************************/
 ULONG
-Repurposed2GVap_GetParamStringValue(ANSC_HANDLE hInsContext, char *ParamName, char *pValue, ULONG *pUlSize)
+Repurposed2GVap_GetParamStringValue
+    (
+        ANSC_HANDLE                 hInsContext,
+        char*                       ParamName,
+        char*                       pValue,
+        ULONG*                      pUlSize
+    )
 {
     UNREFERENCED_PARAMETER(hInsContext);
     UNREFERENCED_PARAMETER(pUlSize);
@@ -21672,7 +21689,13 @@ Repurposed2GVap_GetParamStringValue(ANSC_HANDLE hInsContext, char *ParamName, ch
     return:     TRUE if succeeded.
 
 **********************************************************************/
-BOOL Repurposed2GVap_SetParamStringValue(ANSC_HANDLE hInsContext, char *ParamName, char *pString)
+BOOL
+Repurposed2GVap_SetParamStringValue
+    (
+        ANSC_HANDLE                 hInsContext,
+        char*                       ParamName,
+        char*                       pString
+    )
 {
     UNREFERENCED_PARAMETER(hInsContext);
 
