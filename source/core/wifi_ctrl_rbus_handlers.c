@@ -2049,6 +2049,8 @@ static void meshStatusHandler(char *event_name, bus_data_prop_t *p_data, void *u
  * A single descriptor table drives GET/SET for all pillar fields so adding
  * a new WEI RFC parameter only requires one new table row.
  * ============================================================ */
+#define WEI_THRESHOLD_MAX 100
+
 #define WEI_FIELD(path, ftype, member) \
     { (path), (ftype), offsetof(wei_rfc_dml_parameters_t, member), sizeof(((wei_rfc_dml_parameters_t *)0)->member) }
 
@@ -2166,6 +2168,11 @@ static bus_error_t wei_set_param(char *event_name, raw_data_t *p_data, bus_user_
     case FIELD_UINT:
         if (p_data->data_type != bus_data_type_uint32) {
             wifi_util_error_print(WIFI_CTRL, "%s:%d %s expects uint32\n", __func__, __LINE__, event_name);
+            return bus_error_invalid_input;
+        }
+        if (strstr(event_name, ".Threshold") != NULL && p_data->raw_data.u32 > WEI_THRESHOLD_MAX) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d %s value %u exceeds max %d\n", __func__,
+                __LINE__, event_name, p_data->raw_data.u32, WEI_THRESHOLD_MAX);
             return bus_error_invalid_input;
         }
         upd.uval = p_data->raw_data.u32;
@@ -2954,7 +2961,8 @@ void bus_subscribe_events(wifi_ctrl_t *ctrl)
     }
 #endif
 
-    if (ctrl->hotspot_status_subscribed == false) {
+    /* PODs do not provide the gateway GRE hotspot parameter. */
+    if (ctrl->dev_type != dev_subtype_pod && ctrl->hotspot_status_subscribed == false) {
         bus_error_t rc = bus_desc->bus_event_subs_fn(&ctrl->handle, WIFI_HOTSPOT_STATUS,
             hotspotStatusHandler, NULL, 0);
         if (rc == bus_error_success || rc == bus_error_subscription_already_exist) {
@@ -4473,6 +4481,7 @@ bus_error_t get_client_assoc_request_multi(char const* methodName, bus_data_prop
     char vapname[32] = { 0 };
     bm_client_assoc_req mac_addr;
     wifi_platform_property_t *prop = NULL;
+    wifi_monitor_t *mon_data = get_wifi_monitor();
 
     unsigned char *pTmp;
 
@@ -4496,6 +4505,7 @@ bus_error_t get_client_assoc_request_multi(char const* methodName, bus_data_prop
     wifi_util_dbg_print(WIFI_CTRL, "%s:%d %s,%svap_index:%d\r\n", __func__, __LINE__,
         mac_addr.mac_addr, mac_addr.if_name, vap_index);
     if (sta_map != NULL) {
+        pthread_mutex_lock(&mon_data->data_lock);
         sta = (sta_data_t *)hash_map_get(sta_map, mac_addr.mac_addr);
     } else {
         wifi_util_info_print(WIFI_CTRL, "%s:%d , sta_map is null  \n", __func__, __LINE__);
@@ -4507,15 +4517,18 @@ bus_error_t get_client_assoc_request_multi(char const* methodName, bus_data_prop
                 "%s:%d bus_namespace_publish event:%s for vap_index:%d\r\n", __func__, __LINE__,
                 ACCESSPOINT_ASSOC_REQ_EVENT, vap_index);
             memcpy(&tmp_data, &sta->assoc_frame_data.msg_data, sizeof(frame_data_t));
+            pthread_mutex_unlock(&mon_data->data_lock);
             l_data = &tmp_data;
         } else {
             wifi_util_info_print(WIFI_CTRL,
                 "%s:%d assoc req frame not found for vap_index:%d: sta_mac:%s time:%ld\r\n",
                 __func__, __LINE__, vap_index, mac_addr.mac_addr,
                 sta->assoc_frame_data.frame_timestamp);
+            pthread_mutex_unlock(&mon_data->data_lock);
             return bus_error_invalid_input;
         }
     } else {
+        pthread_mutex_unlock(&mon_data->data_lock);
         wifi_util_info_print(WIFI_CTRL, "%s:%d , sta is null  \n", __func__, __LINE__);
         return bus_error_invalid_input;
     }
