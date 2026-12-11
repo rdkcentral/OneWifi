@@ -921,6 +921,54 @@ void ext_process_scan_list(vap_svc_t *svc)
     }
 }
 
+// A BSSID was requested with its channel and is still waiting for its scan
+static bool ext_new_bss_pending(vap_svc_ext_t *ext)
+{
+    return ext->new_bss_on_channel && is_bssid_valid(ext->new_bss.external_ap.bssid);
+}
+
+// The pending BSSID is among the scan results, on the channel that was scanned
+static bool ext_new_bss_in_results(vap_svc_ext_t *ext, scan_results_t *results)
+{
+    unsigned int i;
+    unsigned char channel = 0;
+
+    for (i = 0; i < results->num && i < MAX_SCANNED_VAPS; i++) {
+        convert_freq_to_channel(results->bss[i].freq, &channel);
+        if (channel == ext->go_to_channel &&
+            memcmp(results->bss[i].bssid, ext->new_bss.external_ap.bssid, sizeof(bssid_t)) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Drops a BSSID that was requested with its channel and is not found there, and reports it; the STA stays connected.
+static void ext_new_bss_not_found(vap_svc_t *svc)
+{
+    vap_svc_ext_t *ext = &svc->u.ext;
+    rdk_sta_data_t sta_data;
+    mac_addr_str_t bssid_str;
+
+    if (!ext_new_bss_pending(ext)) {
+        return;
+    }
+
+    wifi_util_info_print(WIFI_CTRL,
+        "%s:%d requested bssid %s not found on channel %d, "
+        "staying connected\n",
+        __func__, __LINE__, to_mac_str(ext->new_bss.external_ap.bssid, bssid_str), ext->go_to_channel);
+
+    memset(&sta_data, 0, sizeof(rdk_sta_data_t));
+    sta_data.stats.vap_index = ext->new_bss.vap_index;
+    sta_data.stats.connect_status = wifi_connection_status_ap_not_found;
+    memcpy(sta_data.bss_info.bssid, ext->new_bss.external_ap.bssid, sizeof(bssid_t));
+    push_event_to_ctrl_queue(&sta_data, sizeof(rdk_sta_data_t), wifi_event_type_command,
+        wifi_event_type_backhaul_steer_result, NULL);
+
+    memset(&ext->new_bss, 0, sizeof(bss_candidate_t));
+}
+
 int process_connected_scan_result_timeout(vap_svc_t *svc)
 {
     vap_svc_ext_t *ext = &svc->u.ext;
@@ -929,6 +977,7 @@ int process_connected_scan_result_timeout(vap_svc_t *svc)
 
     if (ext->conn_state == connection_state_connected_scan_list) {
         wifi_util_dbg_print(WIFI_CTRL,"%s:%d Time out on connected scan \n", __func__, __LINE__);
+        ext_new_bss_not_found(svc);
         ext_set_conn_state(ext, connection_state_connected, __func__, __LINE__);
         schedule_connect_sm(svc);
     }
@@ -1529,12 +1578,15 @@ static int process_ext_webconfig_set_data_sta_bssid(vap_svc_t *svc, void *arg)
     wifi_ctrl_t *ctrl;
     char bssid_str[32];
     int band, channel, freq;
+    unsigned int requested_channel;
     wifi_vap_info_t *vap_info = arg;
     wifi_mgr_t *mgr = (wifi_mgr_t *)get_wifimgr_obj();
 
     ext = &svc->u.ext;
     ctrl = svc->ctrl;
     candidate = &ext->new_bss;
+    requested_channel = ext->new_bss_channel;
+    ext->new_bss_channel = 0;
 
     uint8_mac_to_string_mac(vap_info->u.sta_info.bssid, bssid_str);
 
@@ -1576,6 +1628,9 @@ static int process_ext_webconfig_set_data_sta_bssid(vap_svc_t *svc, void *arg)
 
     band = mgr->radio_config[vap_info->radio_index].oper.band;
     channel = mgr->radio_config[vap_info->radio_index].oper.channel;
+    if (requested_channel != 0) {
+        channel = requested_channel;
+    }
     freq = convert_channel_to_freq(band, channel);
     if (freq == -1) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d failed to convert channel %d to frequency\n",
@@ -1584,6 +1639,7 @@ static int process_ext_webconfig_set_data_sta_bssid(vap_svc_t *svc, void *arg)
     }
 
     ext->new_bss_delayed = false;
+    ext->new_bss_on_channel = (requested_channel != 0);
     memset(candidate, 0, sizeof(bss_candidate_t));
     memcpy(candidate->external_ap.bssid, vap_info->u.sta_info.bssid, sizeof(bssid_t));
     strncpy(candidate->external_ap.ssid, get_vap_ssid(vap_info), sizeof(ssid_t) - 1);
@@ -1861,6 +1917,12 @@ void process_ext_connected_scan_results(vap_svc_t *svc, void *arg)
     num = results->num;
     bss = results->bss;
 
+    // A BSSID requested with its channel is looked for in the results of the radio of the STA only
+    if (ext_new_bss_pending(ext) &&
+        results->radio_index != (unsigned int)get_radio_index_for_vap_index(svc->prop, ext->connected_vap_index)) {
+        return;
+    }
+
     if (ext->ext_connected_scan_result_timeout_handler_id != 0) {
         scheduler_cancel_timer_task(ctrl->sched, ext->ext_connected_scan_result_timeout_handler_id);
         ext->ext_connected_scan_result_timeout_handler_id = 0;
@@ -1868,6 +1930,7 @@ void process_ext_connected_scan_results(vap_svc_t *svc, void *arg)
 
     if ((num == 0) || (bss == NULL)) {
         wifi_util_dbg_print(WIFI_CTRL, "%s:%d No AP in the go to channel \n", __func__, __LINE__);
+        ext_new_bss_not_found(svc);
         ext_set_conn_state(ext, connection_state_connected, __func__, __LINE__);
         schedule_connect_sm(svc);
         return;
@@ -1900,6 +1963,12 @@ void process_ext_connected_scan_results(vap_svc_t *svc, void *arg)
         tmp_bss++;
     }
      
+    // Keep the current link when a BSSID requested with its channel is not there
+    if (ext_new_bss_pending(ext) && !ext_new_bss_in_results(ext, results)) {
+        ext_new_bss_not_found(svc);
+        found_candidate = false;
+    }
+
     if (found_candidate) {
         ext_set_conn_state(ext, connection_state_disconnection_in_progress, __func__, __LINE__);
     } else {

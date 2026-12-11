@@ -43,6 +43,7 @@ extern "C" {
 #define WIFI_EM_CLIENT_DISASSOC_STATS "Device.WiFi.EM.ClientDisassocStats"
 #define WIFI_EM_GET_TX_POWER "Device.WiFi.EM.CurrentTransmitPower"
 #define WIFI_EM_MONITOR_DONE "Device.WiFi.EM.MonitorDone"
+#define WIFI_EM_BACKHAUL_STEER "Device.WiFi.EM.BackhaulSteer"
 
 #define WNM_CATEGORY 10
 #define IEEE80211_HDRLEN_EM 24
