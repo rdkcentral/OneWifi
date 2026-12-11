@@ -35,6 +35,7 @@
 #ifdef WEBCONFIG_TESTS_OVER_QUEUE
 #include "wifi_webconfig_consumer.h"
 #endif
+#include <fcntl.h>
 #define OW_CONF_BARRIER_TIMEOUT_MSEC (60 * 1000)
 #define SSID_MAX_LEN (64)
 #define KEY_MAX_LEN (256)
@@ -162,6 +163,7 @@ void webconfig_init_subdoc_data(webconfig_subdoc_data_t *data)
     memcpy((unsigned char *)&data->u.decoded.config, (unsigned char *)&mgr->global_config, sizeof(wifi_global_config_t));
     memcpy((unsigned char *)&data->u.decoded.hal_cap, (unsigned char *)&mgr->hal_cap, sizeof(wifi_hal_capability_t));
     data->u.decoded.num_radios = getNumberRadios();
+    data->u.decoded.repurposed_vap_wpa2 = repurposed_vap_wpa2_get();
 }
 
 int update_vap_params_to_hal_and_db(wifi_vap_info_t *vap, bool enable_or_disable) {
@@ -847,6 +849,145 @@ bool is_force_apply_true(rdk_wifi_vap_info_t *rdk_vap_info) {
     return false;
 }
 
+static bool is_repurposed_security_vap(unsigned int vap_index)
+{
+    wifi_radio_operationParam_t *radio_params;
+
+    if ((vap_index >= MAX_VAP) || !isVapPrivate(vap_index)) {
+        return false;
+    }
+    radio_params = (wifi_radio_operationParam_t *)get_wifidb_radio_map(
+        getRadioIndexFromAp(vap_index));
+    return (radio_params != NULL) && (radio_params->band != WIFI_FREQUENCY_6_BAND);
+}
+
+static void repurposed_security_convert(wifi_vap_security_t *sec)
+{
+    if (sec->mode != wifi_security_mode_wpa2_personal) {
+        return;
+    }
+    sec->mode = wifi_security_mode_wpa3_transition;
+    sec->wpa3_transition_disable = false;
+    sec->mfp = wifi_mfp_cfg_optional;
+    sec->u.key.type = wifi_security_key_type_psk_sae;
+    apply_wpa3_transition_encr_policy(sec);
+}
+
+static void repurposed_security_mode_get(const wifi_vap_security_t *sec,
+    repurposed_vap_security_mode_t *mode)
+{
+    mode->mode = sec->mode;
+    mode->encr = sec->encr;
+    mode->mfp = sec->mfp;
+    mode->key_type = sec->u.key.type;
+    mode->wpa3_transition_disable = sec->wpa3_transition_disable;
+}
+
+static void repurposed_security_mode_set(wifi_vap_security_t *sec,
+    const repurposed_vap_security_mode_t *mode)
+{
+    sec->mode = mode->mode;
+    sec->encr = mode->encr;
+    sec->mfp = mode->mfp;
+    sec->u.key.type = mode->key_type;
+    sec->wpa3_transition_disable = mode->wpa3_transition_disable;
+}
+
+static bool is_repurposed_security_converted_vap(const wifi_ctrl_t *ctrl, unsigned int vap_index)
+{
+    return is_repurposed_security_vap(vap_index) &&
+        (ctrl->repurposed_security_original[vap_index].mode == wifi_security_mode_wpa2_personal);
+}
+
+bool repurposed_vap_security_resolve(unsigned int vap_index, wifi_vap_security_t *sec,
+    wifi_vap_security_t *original)
+{
+    wifi_ctrl_t *ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
+
+    if (!ctrl->repurposed_security_converted || !is_repurposed_security_vap(vap_index)) {
+        return false;
+    }
+    if (is_repurposed_security_converted_vap(ctrl, vap_index) &&
+        (sec->mode == wifi_security_mode_wpa3_transition)) {
+        repurposed_security_mode_set(sec, &ctrl->repurposed_security_original[vap_index]);
+    }
+    if (original != NULL) {
+        memcpy(original, sec, sizeof(*original));
+    }
+    repurposed_security_convert(sec);
+    return true;
+}
+
+void repurposed_vap_security_saved(unsigned int vap_index, const wifi_vap_security_t *original,
+    const wifi_vap_security_t *applied)
+{
+    wifi_ctrl_t *ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
+    wifi_mgr_t *mgr = get_wifimgr_obj();
+    wifi_vap_info_t *vap_info;
+
+    if ((vap_index >= MAX_VAP) || ((vap_info = get_wifidb_vap_parameters(vap_index)) == NULL)) {
+        return;
+    }
+    repurposed_security_mode_get(original, &ctrl->repurposed_security_original[vap_index]);
+    pthread_mutex_lock(&mgr->data_cache_lock);
+    memcpy(&vap_info->u.bss_info.security, applied, sizeof(vap_info->u.bss_info.security));
+    pthread_mutex_unlock(&mgr->data_cache_lock);
+}
+
+void repurposed_vap_security_cache_convert(unsigned int vap_index, wifi_vap_security_t *sec)
+{
+    wifi_ctrl_t *ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
+
+    if (ctrl->repurposed_security_converted && is_repurposed_security_vap(vap_index)) {
+        repurposed_security_convert(sec);
+    }
+}
+
+bool repurposed_vap_security_locked(unsigned int vap_index)
+{
+    return (getRepurposeTargetVapIndex() >= 0) &&
+        get_wifi_db_rfc_parameters()->repurposed_vap_enable &&
+        (isVapPrivate(vap_index) || isVapRepurposed(vap_index));
+}
+
+bool repurposed_vap_wpa2_get(void)
+{
+    wifi_security_modes_t mode = get_wifi_db_rfc_parameters()->repurposed_vap_security_mode;
+
+#if defined(_WNXL11BWL_PRODUCT_REQ_)
+    return mode != wifi_security_mode_wpa3_compatibility;
+#else
+    return mode == wifi_security_mode_wpa2_personal;
+#endif
+}
+
+int repurposed_vap_security_mode_set(unsigned int vap_index, wifi_security_modes_t mode)
+{
+    bool wpa2 = (mode == wifi_security_mode_wpa2_personal);
+
+    if (!isVapRepurposed(vap_index)) {
+        return RETURN_ERR;
+    }
+    if (!wpa2 && (mode != wifi_security_mode_wpa3_compatibility)) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d security mode %d refused: the "
+            "repurposed vap runs WPA2-Personal or WPA3-Personal-Compatibility\n", __func__,
+            __LINE__, vap_index, mode);
+        return RETURN_ERR;
+    }
+    if (wpa2 == repurposed_vap_wpa2_get()) {
+        return RETURN_OK;
+    }
+    if (push_event_to_ctrl_queue(&wpa2, sizeof(wpa2), wifi_event_type_webconfig,
+            wifi_event_webconfig_repurposed_vap_security, NULL) != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d security mode %d not queued\n",
+            __func__, __LINE__, vap_index, mode);
+        return RETURN_ERR;
+    }
+    wifi_util_dbg_print(WIFI_CTRL, "%s:%d: vap_index:%d security %s queued\n", __func__, __LINE__,
+        vap_index, wpa2 ? "WPA2-Personal" : "WPA3-Personal-Compatibility");
+    return RETURN_OK;
+}
+
 int webconfig_hal_vap_apply_by_name(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_data_t *data, char **vap_names, unsigned int size)
 {
     unsigned int i, j, k;
@@ -861,6 +1002,8 @@ int webconfig_hal_vap_apply_by_name(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_
     public_vaps_data_t pub;
     rdk_wifi_vap_info_t *mgr_rdk_vap_info, *rdk_vap_info;
     rdk_wifi_vap_info_t tgt_rdk_vap_info;
+    wifi_vap_security_t received_security;
+    bool security_resolved, config_changed;
     int ret = 0;
 
     for (i = 0; i < size; i++) {
@@ -879,6 +1022,12 @@ int webconfig_hal_vap_apply_by_name(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_
         if (tgt_vap_index == -1) {
             wifi_util_error_print(WIFI_MGR, "%s:%d: Could not find vap index for vap name:%s\n",
                         __func__, __LINE__, vap_names[i]);
+            continue;
+        }
+
+        if (isVapRepurposed(tgt_vap_index)) {
+            wifi_util_info_print(WIFI_MGR, "%s:%d: %s is repurposed, configuration rejected\n",
+                __func__, __LINE__, vap_names[i]);
             continue;
         }
 
@@ -954,8 +1103,19 @@ int webconfig_hal_vap_apply_by_name(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_
 
         wifi_util_dbg_print(WIFI_CTRL,"%s:%d: Comparing VAP [%s] with [%s]. \n",__func__, __LINE__,mgr_vap_info->vap_name,vap_info->vap_name);
 
-        if (is_vap_param_config_changed(mgr_vap_info, vap_info, mgr_rdk_vap_info, rdk_vap_info,
-                isVapSTAMesh(tgt_vap_index)) || is_force_apply_true(rdk_vap_info)) {
+        security_resolved = ctrl->repurposed_security_converted &&
+            is_repurposed_security_vap(tgt_vap_index);
+        if (security_resolved) {
+            memcpy(&received_security, &vap_info->u.bss_info.security, sizeof(received_security));
+            repurposed_vap_security_resolve(tgt_vap_index, &vap_info->u.bss_info.security, NULL);
+        }
+        config_changed = is_vap_param_config_changed(mgr_vap_info, vap_info, mgr_rdk_vap_info,
+            rdk_vap_info, isVapSTAMesh(tgt_vap_index)) || is_force_apply_true(rdk_vap_info);
+        if (security_resolved) {
+            memcpy(&vap_info->u.bss_info.security, &received_security, sizeof(received_security));
+        }
+
+        if (config_changed) {
             // radio data changed apply
             wifi_util_info_print(WIFI_CTRL, "%s:%d: Change detected in received vap config, applying new configuration for vap: %s\n",
                                 __func__, __LINE__, vap_names[i]);
@@ -1752,6 +1912,695 @@ int webconfig_cac_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_data_t *data
     return apply_ret;
 }
 
+#define L2NET_MAX_INSTANCES 32
+#define L2NET_NAME "dmsb.l2net.%d.Name"
+#define L2NET_WIFI_MEMBERS "dmsb.l2net.%d.Members.OneWiFi"
+
+static const wifi_interface_name_idex_map_t *repurposed_vap_if_prop(unsigned int vap_index)
+{
+    wifi_platform_property_t *prop = &get_wifimgr_obj()->hal_cap.wifi_prop;
+    unsigned int i;
+
+    for (i = 0; i < MAX_NUM_RADIOS * MAX_NUM_VAP_PER_RADIO; i++) {
+        if ((prop->interface_map[i].vap_name[0] != '\0') &&
+            (prop->interface_map[i].index == vap_index)) {
+            return &prop->interface_map[i];
+        }
+    }
+    return NULL;
+}
+
+static int l2net_instance(wifi_ccsp_desc_t *ccsp, const char *bridge_name)
+{
+    char name[64], value[64];
+    int i;
+
+    for (i = 1; i <= L2NET_MAX_INSTANCES; i++) {
+        snprintf(name, sizeof(name), L2NET_NAME, i);
+        if ((ccsp->psm_get_value_fn(name, value, sizeof(value)) != NULL) &&
+            (strcmp(value, bridge_name) == 0)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int l2net_set_wifi_member(wifi_ccsp_desc_t *ccsp, int instance, const char *ifname,
+    bool member)
+{
+    char name[64], value[256], list[256] = { 0 };
+    char *token, *rest = NULL;
+    bool listed = false;
+    size_t len = 0;
+
+    snprintf(name, sizeof(name), L2NET_WIFI_MEMBERS, instance);
+    if (ccsp->psm_get_value_fn(name, value, sizeof(value)) == NULL) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: %s not in PSM, left alone\n", __func__, __LINE__,
+            name);
+        return RETURN_OK;
+    }
+    for (token = strtok_r(value, " ", &rest); token != NULL; token = strtok_r(NULL, " ", &rest)) {
+        if (strcmp(token, ifname) == 0) {
+            listed = true;
+            if (!member) {
+                continue;
+            }
+        }
+        len += snprintf(list + len, sizeof(list) - len, "%s%s", (len != 0) ? " " : "", token);
+        if (len >= sizeof(list)) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: %s is too long, left alone\n", __func__,
+                __LINE__, name);
+            return RETURN_ERR;
+        }
+    }
+    if (listed == member) {
+        return RETURN_OK;
+    }
+    if (member) {
+        len += snprintf(list + len, sizeof(list) - len, "%s%s", (len != 0) ? " " : "", ifname);
+        if (len >= sizeof(list)) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: %s is too long, left alone\n", __func__,
+                __LINE__, name);
+            return RETURN_ERR;
+        }
+    }
+    wifi_util_info_print(WIFI_CTRL, "%s:%d: %s: %s %s -> '%s'\n", __func__, __LINE__, name,
+        member ? "add" : "remove", ifname, list);
+    if (ccsp->psm_set_value_fn(name, list) != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: failed to set %s to '%s'\n", __func__, __LINE__,
+            name, list);
+        return RETURN_ERR;
+    }
+    return RETURN_OK;
+}
+
+static void l2net_members_check(const char *members, const char *ifname, bool *listed,
+    bool *others)
+{
+    char list[256], *token, *rest = NULL;
+
+    *listed = false;
+    *others = false;
+    snprintf(list, sizeof(list), "%s", members);
+    for (token = strtok_r(list, " ", &rest); token != NULL; token = strtok_r(NULL, " ", &rest)) {
+        if (strcmp(token, ifname) == 0) {
+            *listed = true;
+        } else {
+            *others = true;
+        }
+    }
+}
+
+static int l2net_get_wifi_members(wifi_ccsp_desc_t *ccsp, int instance, char *value,
+    unsigned int size, bool *present)
+{
+    char name[64], instance_name[64];
+
+    snprintf(name, sizeof(name), L2NET_WIFI_MEMBERS, instance);
+    *present = (ccsp->psm_get_value_fn(name, value, size) != NULL);
+    if (*present) {
+        return RETURN_OK;
+    }
+    snprintf(name, sizeof(name), L2NET_NAME, instance);
+    if (ccsp->psm_get_value_fn(name, instance_name, sizeof(instance_name)) == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: PSM does not answer for l2net %d\n", __func__,
+            __LINE__, instance);
+        return RETURN_ERR;
+    }
+    value[0] = '\0';
+    return RETURN_OK;
+}
+
+static int l2net_release_wifi_members(wifi_ccsp_desc_t *ccsp, int instance, const char *ifname)
+{
+    char name[64], value[256];
+    bool present, listed, others;
+    int fd;
+
+    if (l2net_get_wifi_members(ccsp, instance, value, sizeof(value), &present) != RETURN_OK) {
+        return RETURN_ERR;
+    }
+    if (!present) {
+        return RETURN_OK;
+    }
+    l2net_members_check(value, ifname, &listed, &others);
+    snprintf(name, sizeof(name), L2NET_WIFI_MEMBERS, instance);
+    if (others) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: %s lists '%s', not only %s: not released\n",
+            __func__, __LINE__, name, value, ifname);
+        return RETURN_ERR;
+    }
+    wifi_util_info_print(WIFI_CTRL, "%s:%d: %s '%s' deleted, PSM restores it at boot\n", __func__,
+        __LINE__, name, value);
+    if (ccsp->psm_del_value_fn(name) != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: failed to delete %s\n", __func__, __LINE__, name);
+        return RETURN_ERR;
+    }
+    fd = open(REPURPOSED_L2NET_RELEASED_FILE, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        close(fd);
+    }
+    return RETURN_OK;
+}
+
+static int l2net_restore_wifi_members(wifi_ccsp_desc_t *ccsp, int instance, const char *ifname,
+    bool *changed)
+{
+    char name[64], value[256];
+    bool present, listed, others;
+
+    *changed = false;
+    if (l2net_get_wifi_members(ccsp, instance, value, sizeof(value), &present) != RETURN_OK) {
+        return RETURN_ERR;
+    }
+    l2net_members_check(value, ifname, &listed, &others);
+    if (listed || others || (!present && (access(REPURPOSED_L2NET_RELEASED_FILE, F_OK) != 0))) {
+        return RETURN_OK;
+    }
+    snprintf(name, sizeof(name), L2NET_WIFI_MEMBERS, instance);
+    snprintf(value, sizeof(value), "%s", ifname);
+    wifi_util_info_print(WIFI_CTRL, "%s:%d: %s restored to '%s'\n", __func__, __LINE__, name,
+        value);
+    if (ccsp->psm_set_value_fn(name, value) != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: failed to set %s to '%s'\n", __func__, __LINE__,
+            name, value);
+        return RETURN_ERR;
+    }
+    *changed = true;
+    unlink(REPURPOSED_L2NET_RELEASED_FILE);
+    return RETURN_OK;
+}
+
+int sync_repurposed_vap_bridge_members(bool repurposed)
+{
+    wifi_ccsp_desc_t *ccsp = &get_wificcsp_obj()->desc;
+    int vap_index = getRepurposeTargetVapIndex(), private_instance, hotspot_instance, ret;
+    const wifi_interface_name_idex_map_t *target, *private_2g;
+    char cmd[64], members[256];
+    bool changed = false, present;
+
+    if ((vap_index < 0) || (ccsp->psm_get_value_fn == NULL) || (ccsp->psm_set_value_fn == NULL) ||
+        (ccsp->psm_del_value_fn == NULL)) {
+        return RETURN_OK;
+    }
+    target = repurposed_vap_if_prop(vap_index);
+    private_2g = repurposed_vap_if_prop(getPrivateApFromRadioIndex(getRadioIndexFromAp(vap_index)));
+    if ((target == NULL) || (private_2g == NULL) || (target->interface_name[0] == '\0') ||
+        (target->bridge_name[0] == '\0') || (private_2g->bridge_name[0] == '\0') ||
+        (strcmp(target->bridge_name, private_2g->bridge_name) == 0)) {
+        return RETURN_OK;
+    }
+    hotspot_instance = l2net_instance(ccsp, target->bridge_name);
+    private_instance = l2net_instance(ccsp, private_2g->bridge_name);
+    if ((hotspot_instance < 0) || (private_instance < 0)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: no PSM l2net instance for %s (%d) or %s (%d)\n",
+            __func__, __LINE__, target->bridge_name, hotspot_instance, private_2g->bridge_name,
+            private_instance);
+        return RETURN_OK;
+    }
+    if (l2net_get_wifi_members(ccsp, private_instance, members, sizeof(members), &present) !=
+        RETURN_OK) {
+        return RETURN_ERR;
+    }
+    if (!present) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: no Wi-Fi members record for l2net %d, left alone\n",
+            __func__, __LINE__, private_instance);
+        return RETURN_OK;
+    }
+
+    wifi_util_dbg_print(WIFI_CTRL, "%s:%d: %s %s: private l2net %d, hotspot l2net %d\n", __func__,
+        __LINE__, target->interface_name, repurposed ? "repurposed" : "hotspot", private_instance,
+        hotspot_instance);
+    ret = l2net_set_wifi_member(ccsp, private_instance, target->interface_name, false);
+    if (repurposed) {
+        ret |= l2net_release_wifi_members(ccsp, hotspot_instance, target->interface_name);
+    } else {
+        ret |= l2net_restore_wifi_members(ccsp, hotspot_instance, target->interface_name, &changed);
+    }
+    if (changed) {
+        snprintf(cmd, sizeof(cmd), "sysevent set multinet-syncMembers %d", hotspot_instance);
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: %s\n", __func__, __LINE__, cmd);
+        get_stubs_descriptor()->v_secure_system_fn(cmd);
+    }
+    return (ret == RETURN_OK) ? RETURN_OK : RETURN_ERR;
+}
+
+static void repurposed_security_start(wifi_ctrl_t *ctrl, bool convert_cache)
+{
+    wifi_mgr_t *mgr = get_wifimgr_obj();
+    wifi_vap_info_t *vap_info;
+    unsigned int i, vap_index;
+
+    pthread_mutex_lock(&mgr->data_cache_lock);
+    for (i = 0; i < getTotalNumberVAPs(); i++) {
+        vap_index = VAP_INDEX(mgr->hal_cap, i);
+        if (!is_repurposed_security_vap(vap_index) ||
+            ((vap_info = get_wifidb_vap_parameters(vap_index)) == NULL)) {
+            continue;
+        }
+        repurposed_security_mode_get(&vap_info->u.bss_info.security,
+            &ctrl->repurposed_security_original[vap_index]);
+        if (convert_cache) {
+            repurposed_security_convert(&vap_info->u.bss_info.security);
+        }
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: %s configured security mode:%d, converted at "
+            "boot:%d\n", __func__, __LINE__, vap_info->vap_name,
+            ctrl->repurposed_security_original[vap_index].mode, convert_cache);
+    }
+    ctrl->repurposed_security_converted = true;
+    pthread_mutex_unlock(&mgr->data_cache_lock);
+}
+
+static void repurposed_security_set_converted(wifi_ctrl_t *ctrl, bool converted)
+{
+    wifi_mgr_t *mgr = get_wifimgr_obj();
+
+    pthread_mutex_lock(&mgr->data_cache_lock);
+    ctrl->repurposed_security_converted = converted;
+    pthread_mutex_unlock(&mgr->data_cache_lock);
+}
+
+static int repurposed_security_apply(wifi_ctrl_t *ctrl)
+{
+    webconfig_subdoc_data_t *data;
+    wifi_vap_info_t *vap_info;
+    char *vap_names[MAX_VAP];
+    unsigned int i, j, num_vaps = 0;
+    int ret = RETURN_OK;
+
+    data = (webconfig_subdoc_data_t *)malloc(sizeof(webconfig_subdoc_data_t));
+    if (data == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: malloc failed, private vaps not applied\n",
+            __func__, __LINE__);
+        return RETURN_ERR;
+    }
+    webconfig_init_subdoc_data(data);
+    for (i = 0; i < getNumberRadios(); i++) {
+        for (j = 0; j < getNumberVAPsPerRadio(i); j++) {
+            vap_info = &data->u.decoded.radios[i].vaps.vap_map.vap_array[j];
+            if ((vap_info->vap_name[0] == '\0') ||
+                !is_repurposed_security_converted_vap(ctrl, vap_info->vap_index) ||
+                (num_vaps >= MAX_VAP)) {
+                continue;
+            }
+            repurposed_security_mode_set(&vap_info->u.bss_info.security,
+                &ctrl->repurposed_security_original[vap_info->vap_index]);
+            vap_names[num_vaps++] = vap_info->vap_name;
+        }
+    }
+    if (num_vaps > 0) {
+        ret = webconfig_hal_vap_apply_by_name(ctrl, &data->u.decoded, vap_names, num_vaps);
+    }
+    free(data);
+    return ret;
+}
+
+static int repurposed_security_stop(wifi_ctrl_t *ctrl)
+{
+    repurposed_security_set_converted(ctrl, false);
+    if (repurposed_security_apply(ctrl) == RETURN_OK) {
+        return RETURN_OK;
+    }
+    wifi_util_error_print(WIFI_CTRL, "%s:%d: configured security of the private vaps not applied, "
+        "security conversion kept\n", __func__, __LINE__);
+    repurposed_security_set_converted(ctrl, true);
+    return RETURN_ERR;
+}
+
+static int repurposed_security_follow_role(wifi_ctrl_t *ctrl)
+{
+    int vap_index = getRepurposeTargetVapIndex();
+    bool role = (vap_index >= 0) && isVapRepurposed(vap_index);
+
+    if (role == ctrl->repurposed_security_converted) {
+        return RETURN_OK;
+    }
+    if (role == false) {
+        wifi_util_info_print(WIFI_CTRL, "%s:%d: vap_index:%d does not hold the role, security "
+            "conversion stopped\n", __func__, __LINE__, vap_index);
+        return repurposed_security_stop(ctrl);
+    }
+    wifi_util_info_print(WIFI_CTRL, "%s:%d: vap_index:%d holds the role, security conversion "
+        "started\n", __func__, __LINE__, vap_index);
+    repurposed_security_start(ctrl, false);
+    if (repurposed_security_apply(ctrl) == RETURN_OK) {
+        return RETURN_OK;
+    }
+    wifi_util_error_print(WIFI_CTRL, "%s:%d: security conversion of the private vaps failed, "
+        "vap_index:%d gives the role back\n", __func__, __LINE__, vap_index);
+    repurposed_security_stop(ctrl);
+    webconfig_hal_repurposed_vap_apply(ctrl, false, NULL);
+    return RETURN_ERR;
+}
+
+int init_repurposed_vap_config(void)
+{
+    wifi_mgr_t *mgr = get_wifimgr_obj();
+    int vap_index = getRepurposeTargetVapIndex();
+    wifi_vap_info_t vap_info, *cache;
+
+    mgr->ctrl.repurposed_vap_status = get_wifi_db_rfc_parameters()->repurposed_vap_enable;
+
+    if ((vap_index < 0) || (get_wifi_db_rfc_parameters()->repurposed_vap_enable == false)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: boot: target vap_index:%d rfc:%d, not repurposed\n",
+            __func__, __LINE__, vap_index, get_wifi_db_rfc_parameters()->repurposed_vap_enable);
+        sync_repurposed_vap_bridge_members(false);
+        return RETURN_OK;
+    }
+
+    cache = get_wifidb_vap_parameters(vap_index);
+    if ((cache == NULL) ||
+        (derive_repurposed_vap_config(&mgr->hal_cap.wifi_prop, mgr->radio_config, repurposed_vap_wpa2_get(),
+             &vap_info) != webconfig_error_none)) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d stays a hotspot\n", __func__,
+            __LINE__, vap_index);
+        sync_repurposed_vap_bridge_members(false);
+        return RETURN_ERR;
+    }
+
+    if (sync_repurposed_vap_bridge_members(true) != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d bridge membership not released, "
+            "stays a hotspot\n", __func__, __LINE__, vap_index);
+        sync_repurposed_vap_bridge_members(false);
+        return RETURN_ERR;
+    }
+
+    pthread_mutex_lock(&mgr->data_cache_lock);
+    memcpy(cache, &vap_info, sizeof(wifi_vap_info_t));
+    pthread_mutex_unlock(&mgr->data_cache_lock);
+    sync_repurposed_vap_acl(vap_index, false);
+
+    repurposed_security_start(&mgr->ctrl, true);
+
+    wifi_util_info_print(WIFI_CTRL, "%s:%d: vap_index:%d repurposed into the private network\n",
+        __func__, __LINE__, vap_index);
+    return RETURN_OK;
+}
+
+static int webconfig_hal_repurposed_vap_restore(wifi_ctrl_t *ctrl, int vap_index)
+{
+    wifi_vap_info_map_t *map;
+    rdk_wifi_vap_info_t rdk_vap_info;
+    vap_svc_t *svc = get_svc_by_type(ctrl, vap_svc_type_public);
+    wifi_vap_info_t *vap_cache = get_wifidb_vap_parameters(vap_index);
+    rdk_wifi_vap_info_t *rdk_cache = get_wifidb_rdk_vap_info(vap_index);
+    unsigned int tunnel_status = DEVICE_TUNNEL_DOWN;
+    int ret;
+
+    if ((svc == NULL) || (vap_cache == NULL) || (rdk_cache == NULL) ||
+        (wifidb_reload_wifi_vap_config(getVAPName(vap_index)) != RETURN_OK)) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d hotspot config not restored\n",
+            __func__, __LINE__, vap_index);
+        return RETURN_ERR;
+    }
+
+    map = (wifi_vap_info_map_t *)calloc(1, sizeof(wifi_vap_info_map_t));
+    if (map == NULL) {
+        return RETURN_ERR;
+    }
+    map->num_vaps = 1;
+    memcpy(&map->vap_array[0], vap_cache, sizeof(wifi_vap_info_t));
+    memcpy(&rdk_vap_info, rdk_cache, sizeof(rdk_vap_info));
+
+    bus_get_vap_init_parameter(WIFI_DEVICE_TUNNEL_STATUS, &tunnel_status);
+    map->vap_array[0].u.bss_info.enabled = (tunnel_status == DEVICE_TUNNEL_UP) &&
+        get_wifi_db_rfc_parameters()->hotspot_secure_2g_last_enabled;
+    wifi_util_dbg_print(WIFI_CTRL, "%s:%d: vap_index:%d restoring the hotspot: tunnel:%u "
+        "enabled:%d bridge:%s\n", __func__, __LINE__, vap_index, tunnel_status,
+        map->vap_array[0].u.bss_info.enabled, map->vap_array[0].bridge_name);
+
+    ret = svc->update_fn(svc, map->vap_array[0].radio_index, map, &rdk_vap_info);
+    free(map);
+    if (ret != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d hotspot not restored:%d\n", __func__,
+            __LINE__, vap_index, ret);
+    } else {
+        wifi_util_info_print(WIFI_CTRL, "%s:%d: vap_index:%d hotspot restored\n", __func__,
+            __LINE__, vap_index);
+    }
+    sync_repurposed_vap_bridge_members(false);
+    return ret;
+}
+
+static int repurposed_vap_apply(wifi_ctrl_t *ctrl, bool enable, const wifi_vap_info_t *vap_config,
+    bool force)
+{
+    wifi_mgr_t *mgr = get_wifimgr_obj();
+    int vap_index = getRepurposeTargetVapIndex();
+    wifi_vap_info_map_t *map;
+    rdk_wifi_vap_info_t rdk_vap_info, *rdk_cache;
+    vap_svc_t *svc = get_svc_by_type(ctrl, vap_svc_type_private);
+    bool repurposed;
+    int ret;
+
+    if (vap_index < 0) {
+        return enable ? RETURN_ERR : RETURN_OK;
+    }
+    repurposed = isVapRepurposed(vap_index);
+    wifi_util_dbg_print(WIFI_CTRL,
+        "%s:%d: vap_index:%d enable:%d repurposed:%d config:%s force:%d\n", __func__, __LINE__,
+        vap_index, enable, repurposed, (vap_config != NULL) ? "request" : "derived", force);
+    if (enable == false) {
+        return repurposed ? webconfig_hal_repurposed_vap_restore(ctrl, vap_index) : RETURN_OK;
+    }
+
+    map = (wifi_vap_info_map_t *)calloc(1, sizeof(wifi_vap_info_map_t));
+    rdk_cache = get_wifidb_rdk_vap_info(vap_index);
+    if ((map == NULL) || (svc == NULL) || (rdk_cache == NULL)) {
+        free(map);
+        return RETURN_ERR;
+    }
+    map->num_vaps = 1;
+    memcpy(&rdk_vap_info, rdk_cache, sizeof(rdk_vap_info));
+#if defined(_WNXL11BWL_PRODUCT_REQ_)
+    force |= !rdk_vap_info.exists;
+#endif
+    if (vap_config != NULL) {
+        memcpy(&map->vap_array[0], vap_config, sizeof(wifi_vap_info_t));
+    } else if (derive_repurposed_vap_config(&mgr->hal_cap.wifi_prop, mgr->radio_config,
+                   repurposed_vap_wpa2_get(), &map->vap_array[0]) != webconfig_error_none) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d cannot be derived from the private "
+            "vaps\n", __func__, __LINE__, vap_index);
+        free(map);
+        if (repurposed) {
+            webconfig_hal_repurposed_vap_restore(ctrl, vap_index);
+        }
+        return RETURN_ERR;
+    }
+    if (repurposed && !force &&
+        (is_vap_param_config_changed(get_wifidb_vap_parameters(vap_index), &map->vap_array[0],
+             &rdk_vap_info, &rdk_vap_info, false) == false)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: vap_index:%d unchanged, nothing to apply\n",
+            __func__, __LINE__, vap_index);
+        free(map);
+        return RETURN_OK;
+    }
+
+    if (sync_repurposed_vap_bridge_members(true) != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d bridge membership not released\n",
+            __func__, __LINE__, vap_index);
+        free(map);
+        if (repurposed) {
+            webconfig_hal_repurposed_vap_restore(ctrl, vap_index);
+        } else {
+            sync_repurposed_vap_bridge_members(false);
+        }
+        return RETURN_ERR;
+    }
+
+    ret = svc->update_fn(svc, map->vap_array[0].radio_index, map, &rdk_vap_info);
+    free(map);
+    if (ret != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d not repurposed, restoring hotspot\n",
+            __func__, __LINE__, vap_index);
+        webconfig_hal_repurposed_vap_restore(ctrl, vap_index);
+    } else {
+        wifi_util_info_print(WIFI_CTRL, "%s:%d: vap_index:%d applied by the private service\n",
+            __func__, __LINE__, vap_index);
+        ctrl->webconfig_state |= ctrl_webconfig_state_vap_all_cfg_rsp_pending;
+    }
+    return ret;
+}
+
+int webconfig_hal_repurposed_vap_apply(wifi_ctrl_t *ctrl, bool enable,
+    const wifi_vap_info_t *vap_config)
+{
+    return repurposed_vap_apply(ctrl, enable, vap_config, false);
+}
+
+static void repurposed_vap_role_settle(wifi_ctrl_t *ctrl, int vap_index, bool applied)
+{
+    bool repurposed = (vap_index >= 0) && isVapRepurposed(vap_index);
+
+    if (repurposed || (applied != repurposed)) {
+        sync_repurposed_vap_bridge_members(repurposed);
+    }
+    if (applied != repurposed) {
+        wifi_util_info_print(WIFI_CTRL, "%s:%d: vap_index:%d repurposed status %d -> %d\n",
+            __func__, __LINE__, vap_index, applied, repurposed);
+        ctrl->webconfig_state |= (ctrl_webconfig_state_macfilter_cfg_rsp_pending |
+            ctrl_webconfig_state_vap_all_cfg_rsp_pending);
+    }
+}
+
+int webconfig_hal_repurposed_vap_force_apply(wifi_ctrl_t *ctrl)
+{
+    int vap_index = getRepurposeTargetVapIndex();
+    int ret;
+
+    if ((vap_index < 0) || !isVapRepurposed(vap_index)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: vap_index:%d does not hold the role, force apply "
+            "ignored\n", __func__, __LINE__, vap_index);
+        return RETURN_OK;
+    }
+    ret = repurposed_vap_apply(ctrl, true, NULL, true);
+    if (repurposed_security_follow_role(ctrl) != RETURN_OK) {
+        ret = RETURN_ERR;
+    }
+    repurposed_vap_role_settle(ctrl, vap_index, true);
+    return ret;
+}
+
+int webconfig_hal_repurposed_vap_security_apply(wifi_ctrl_t *ctrl, bool wpa2)
+{
+    wifi_rfc_dml_parameters_t *rfc_param = get_wifi_db_rfc_parameters();
+    wifi_security_modes_t mode = rfc_param->repurposed_vap_security_mode;
+    int vap_index = getRepurposeTargetVapIndex();
+
+    if (repurposed_vap_wpa2_get() == wpa2) {
+        return RETURN_OK;
+    }
+    rfc_param->repurposed_vap_security_mode = wpa2 ? wifi_security_mode_wpa2_personal :
+                                                     wifi_security_mode_wpa3_compatibility;
+    if ((vap_index >= 0) && isVapRepurposed(vap_index) &&
+        (webconfig_hal_repurposed_vap_force_apply(ctrl) != RETURN_OK)) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d security %s not applied\n", __func__,
+            __LINE__, vap_index, wpa2 ? "WPA2-Personal" : "WPA3-Personal-Compatibility");
+        rfc_param->repurposed_vap_security_mode = mode;
+        return RETURN_ERR;
+    }
+    get_wifidb_obj()->desc.update_rfc_config_fn(0, rfc_param);
+    wifi_util_info_print(WIFI_CTRL, "%s:%d: vap_index:%d security %s persisted\n", __func__,
+        __LINE__, vap_index, wpa2 ? "WPA2-Personal" : "WPA3-Personal-Compatibility");
+    return RETURN_OK;
+}
+
+static int repurposed_vap_disable(wifi_ctrl_t *ctrl)
+{
+    int vap_index = getRepurposeTargetVapIndex();
+
+    if ((repurposed_security_stop(ctrl) == RETURN_OK) &&
+        (webconfig_hal_repurposed_vap_apply(ctrl, false, NULL) == RETURN_OK)) {
+        return RETURN_OK;
+    }
+    wifi_util_error_print(WIFI_CTRL, "%s:%d: disable failed, the feature stays enabled\n", __func__,
+        __LINE__);
+    if (!isVapRepurposed(vap_index) &&
+        (webconfig_hal_repurposed_vap_apply(ctrl, true, NULL) != RETURN_OK)) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d role not taken again\n", __func__,
+            __LINE__, vap_index);
+        repurposed_security_follow_role(ctrl);
+        return RETURN_ERR;
+    }
+    repurposed_security_set_converted(ctrl, true);
+    if (repurposed_security_apply(ctrl) != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: security conversion of the private vaps not "
+            "restored\n", __func__, __LINE__);
+    }
+    return RETURN_ERR;
+}
+
+static int webconfig_hal_repurposed_vap_request_apply(wifi_ctrl_t *ctrl,
+    webconfig_subdoc_decoded_data_t *data)
+{
+    wifi_rfc_dml_parameters_t *rfc_param = get_wifi_db_rfc_parameters();
+    int vap_index = getRepurposeTargetVapIndex();
+    bool enable = rfc_param->repurposed_vap_enable;
+    const wifi_vap_info_t *vap_config = NULL;
+    bool applied;
+    int ret, array_index;
+
+    if ((data->repurposed_vap == webconfig_repurposed_vap_unchanged) && !enable &&
+        !ctrl->repurposed_security_converted && ((vap_index < 0) || !isVapRepurposed(vap_index))) {
+        return RETURN_OK;
+    }
+    if (data->repurposed_vap != webconfig_repurposed_vap_unchanged) {
+        enable = (data->repurposed_vap == webconfig_repurposed_vap_enable);
+    } else if (vap_index < 0) {
+        return RETURN_OK;
+    }
+    if ((data->repurposed_vap == webconfig_repurposed_vap_enable) && (vap_index >= 0)) {
+        array_index = convert_vap_index_to_vap_array_index(&data->hal_cap.wifi_prop, vap_index);
+        if (array_index < 0) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: vap_index:%d not in the request\n", __func__, __LINE__, vap_index);
+            return RETURN_ERR;
+        }
+        vap_config = &data->radios[getRadioIndexFromAp(vap_index)].vaps.vap_map.vap_array[array_index];
+    }
+
+    applied = (vap_index >= 0) && isVapRepurposed(vap_index);
+    wifi_util_dbg_print(WIFI_CTRL, "%s:%d: request:%d rfc:%d applied:%d -> enable:%d\n", __func__,
+        __LINE__, data->repurposed_vap, rfc_param->repurposed_vap_enable, applied, enable);
+    if ((vap_index >= 0) && !enable && rfc_param->repurposed_vap_enable) {
+        ret = repurposed_vap_disable(ctrl);
+    } else {
+        ret = webconfig_hal_repurposed_vap_apply(ctrl, enable, vap_config);
+        if (repurposed_security_follow_role(ctrl) != RETURN_OK) {
+            ret = RETURN_ERR;
+        }
+    }
+    if (ret != RETURN_OK) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: repurposed vap %s failed\n", __func__, __LINE__,
+            enable ? "enable" : "disable");
+        ret = (data->repurposed_vap == webconfig_repurposed_vap_unchanged) ? RETURN_OK : RETURN_ERR;
+    } else if (enable != rfc_param->repurposed_vap_enable) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: persisting the RFC as %d\n", __func__, __LINE__,
+            enable);
+        rfc_param->repurposed_vap_enable = enable;
+        if (get_wifidb_obj()->desc.update_rfc_config_fn(0, rfc_param) != RETURN_OK) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: failed to persist the RFC\n", __func__,
+                __LINE__);
+        }
+        if (ctrl->repurposed_request_pending && (ctrl->repurposed_request_enable == enable)) {
+            notify_repurposed_vap_param(ctrl, WIFI_REPURPOSED_VAP_ENABLE, enable);
+        }
+    }
+
+    repurposed_vap_role_settle(ctrl, vap_index, applied);
+    publish_repurposed_vap_status(ctrl);
+    return ret;
+}
+
+int publish_repurposed_vap_status(wifi_ctrl_t *ctrl)
+{
+    bool enabled = get_wifi_db_rfc_parameters()->repurposed_vap_enable;
+
+    if ((getRepurposeTargetVapIndex() < 0) || (enabled == ctrl->repurposed_vap_status)) {
+        return RETURN_OK;
+    }
+    wifi_util_dbg_print(WIFI_CTRL, "%s:%d: feature %d -> %d\n", __func__, __LINE__,
+        ctrl->repurposed_vap_status, enabled);
+    ctrl->repurposed_vap_status = enabled;
+    return notify_repurposed_vap_param(ctrl, WIFI_REPURPOSED_VAP_STATUS, enabled);
+}
+
+static bool repurposed_vap_request_report(wifi_ctrl_t *ctrl,
+    const webconfig_subdoc_decoded_data_t *data, bool applied)
+{
+    if (!ctrl->repurposed_request_pending ||
+        (data->repurposed_vap == webconfig_repurposed_vap_unchanged) ||
+        (ctrl->repurposed_request_enable !=
+            (data->repurposed_vap == webconfig_repurposed_vap_enable))) {
+        return false;
+    }
+    ctrl->repurposed_request_pending = false;
+    wifi_util_dbg_print(WIFI_CTRL, "%s:%d: %s request of the %s subdoc %s\n", __func__, __LINE__,
+        ctrl->repurposed_request_enable ? "enable" : "disable", WIFI_REPURPOSED_VAP_SUBDOC,
+        applied ? "applied" : "failed");
+    repurposed_vap_request_done(ctrl->repurposed_request_enable, applied);
+    return true;
+}
+
 int webconfig_hal_private_vap_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_data_t *data)
 {
     unsigned int ap_index = 0;
@@ -1769,10 +2618,27 @@ int webconfig_hal_private_vap_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_
             num_vaps++;
         }
     }
+    if (ctrl->repurposed_security_converted &&
+        !get_wifi_db_rfc_parameters()->repurposed_vap_enable) {
+        wifi_util_info_print(WIFI_CTRL, "%s:%d: feature reset, security conversion stopped\n",
+            __func__, __LINE__);
+        repurposed_security_set_converted(ctrl, false);
+    }
 #if defined(CONFIG_IEEE80211BE)
     update_mld_groups(data, vap_names, num_vaps, WIFI_MGR);
 #endif // CONFIG_IEEE80211BE
-    return webconfig_hal_vap_apply_by_name(ctrl, data, vap_names, num_vaps);
+    if (webconfig_hal_vap_apply_by_name(ctrl, data, vap_names, num_vaps) != RETURN_OK) {
+        return repurposed_vap_request_report(ctrl, data, false) ? RETURN_OK : RETURN_ERR;
+    }
+
+    if (webconfig_hal_repurposed_vap_request_apply(ctrl, data) != RETURN_OK) {
+        if (repurposed_vap_request_report(ctrl, data, false)) {
+            return RETURN_OK;
+        }
+        return (data->repurposed_vap == webconfig_repurposed_vap_enable) ? RETURN_OK : RETURN_ERR;
+    }
+    repurposed_vap_request_report(ctrl, data, true);
+    return RETURN_OK;
 }
 
 int webconfig_hal_home_vap_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_data_t *data)
@@ -1973,7 +2839,11 @@ int webconfig_hal_multivap_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_dat
         vap_names[num_vaps] = mgr_vap_map->rdk_vap_array[index].vap_name;
         num_vaps++;
     }
-    return webconfig_hal_vap_apply_by_name(ctrl, data, vap_names, num_vaps);
+    if (webconfig_hal_vap_apply_by_name(ctrl, data, vap_names, num_vaps) != RETURN_OK) {
+        return RETURN_ERR;
+    }
+
+    return webconfig_hal_repurposed_vap_request_apply(ctrl, data);
 }
 
 static int remove_all_mac_acl_entries_from_cache_and_db(rdk_wifi_vap_info_t *current_config)
@@ -2022,6 +2892,93 @@ void webconfig_free_decoded_acl_maps(webconfig_subdoc_decoded_data_t *decoded)
     }
 }
 
+static int webconfig_repurposed_vap_acl_fold(webconfig_subdoc_decoded_data_t *data)
+{
+    wifi_mgr_t *mgr = get_wifimgr_obj();
+    int vap_index = getRepurposeTargetVapIndex();
+    rdk_wifi_vap_info_t *new_config, *current_config, *new_private, *current_private;
+    acl_entry_t *acl_entry, *private_acl_entry;
+    hash_map_t *acl_map;
+    mac_addr_str_t mac_str;
+    char *vap_name, *private_vap_name;
+    int radio_index, array_index, private_radio_index, private_array_index;
+
+    if ((vap_index < 0) || (isVapRepurposed(vap_index) == false)) {
+        return RETURN_OK;
+    }
+    vap_name = getVAPName(vap_index);
+    private_vap_name = getVAPName(getPrivateApFromRadioIndex(getRadioIndexFromAp(vap_index)));
+    radio_index = convert_vap_name_to_radio_array_index(&mgr->hal_cap.wifi_prop, vap_name);
+    array_index = convert_vap_name_to_array_index(&mgr->hal_cap.wifi_prop, vap_name);
+    private_radio_index = convert_vap_name_to_radio_array_index(&mgr->hal_cap.wifi_prop, private_vap_name);
+    private_array_index = convert_vap_name_to_array_index(&mgr->hal_cap.wifi_prop, private_vap_name);
+    current_config = get_wifidb_rdk_vap_info(vap_index);
+    current_private = get_wifidb_rdk_vap_info(convert_vap_name_to_index(&mgr->hal_cap.wifi_prop,
+        private_vap_name));
+    if ((radio_index < 0) || (array_index < 0) || (private_radio_index < 0) || (private_array_index < 0) ||
+        (current_config == NULL) || (current_private == NULL)) {
+        return RETURN_OK;
+    }
+    new_config = &data->radios[radio_index].vaps.rdk_vap_array[array_index];
+    new_private = &data->radios[private_radio_index].vaps.rdk_vap_array[private_array_index];
+    if (new_config->acl_map == current_config->acl_map) {
+        return RETURN_OK;
+    }
+
+    if ((new_private->acl_map == current_private->acl_map) || (new_private->acl_map == NULL)) {
+        if ((acl_map = hash_map_create()) == NULL) {
+            return RETURN_ERR;
+        }
+        private_acl_entry = (new_private->acl_map == NULL) ? NULL : hash_map_get_first(new_private->acl_map);
+        while (private_acl_entry != NULL) {
+            if ((acl_entry = (acl_entry_t *)malloc(sizeof(acl_entry_t))) == NULL) {
+                hash_map_destroy(acl_map);
+                return RETURN_ERR;
+            }
+            memcpy(acl_entry, private_acl_entry, sizeof(acl_entry_t));
+            to_mac_str(acl_entry->mac, mac_str);
+            str_tolower(mac_str);
+            hash_map_put(acl_map, strdup(mac_str), acl_entry);
+            private_acl_entry = hash_map_get_next(new_private->acl_map, private_acl_entry);
+        }
+        new_private->acl_map = acl_map;
+    }
+
+    acl_entry = (current_config->acl_map == NULL) ? NULL : hash_map_get_first(current_config->acl_map);
+    while (acl_entry != NULL) {
+        to_mac_str(acl_entry->mac, mac_str);
+        str_tolower(mac_str);
+        if ((new_config->acl_map == NULL) || (hash_map_get(new_config->acl_map, mac_str) == NULL)) {
+            wifi_util_info_print(WIFI_MGR, "%s:%d: del mac:%s from %s\n", __func__, __LINE__,
+                mac_str, private_vap_name);
+            free(hash_map_remove(new_private->acl_map, mac_str));
+        }
+        acl_entry = hash_map_get_next(current_config->acl_map, acl_entry);
+    }
+
+    acl_entry = (new_config->acl_map == NULL) ? NULL : hash_map_get_first(new_config->acl_map);
+    while (acl_entry != NULL) {
+        to_mac_str(acl_entry->mac, mac_str);
+        str_tolower(mac_str);
+        private_acl_entry = (current_config->acl_map == NULL) ? NULL : hash_map_get(current_config->acl_map, mac_str);
+        if ((private_acl_entry == NULL) ||
+            (strncmp(private_acl_entry->device_name, acl_entry->device_name, sizeof(acl_entry->device_name)) != 0)) {
+            wifi_util_info_print(WIFI_MGR, "%s:%d: add mac:%s to %s\n", __func__, __LINE__, mac_str, private_vap_name);
+            if ((private_acl_entry = hash_map_get(new_private->acl_map, mac_str)) != NULL) {
+                memcpy(private_acl_entry, acl_entry, sizeof(acl_entry_t));
+            } else if ((private_acl_entry = (acl_entry_t *)malloc(sizeof(acl_entry_t))) != NULL) {
+                memcpy(private_acl_entry, acl_entry, sizeof(acl_entry_t));
+                hash_map_put(new_private->acl_map, strdup(mac_str), private_acl_entry);
+            } else {
+                return RETURN_ERR;
+            }
+        }
+        acl_entry = hash_map_get_next(new_config->acl_map, acl_entry);
+    }
+
+    return RETURN_OK;
+}
+
 int webconfig_hal_mac_filter_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_data_t *data, webconfig_subdoc_type_t subdoc_type)
 {
     unsigned int radio_index, vap_index;
@@ -2032,9 +2989,17 @@ int webconfig_hal_mac_filter_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_d
 
     mac_addr_str_t new_mac_str;
     int ret = RETURN_OK;
+    int repurposed_vap_index;
     char macfilterkey[128];
 
     memset(macfilterkey, 0, sizeof(macfilterkey));
+
+    if ((subdoc_type == webconfig_subdoc_type_mac_filter) &&
+        (webconfig_repurposed_vap_acl_fold(data) != RETURN_OK)) {
+        wifi_util_error_print(WIFI_MGR, "%s:%d: repurposed vap mac filter not applied\n", __func__,
+            __LINE__);
+        ret = RETURN_ERR;
+    }
 
     //Apply the MacFilter Data
     for(radio_index = 0; radio_index < getNumberRadios(); radio_index++) {
@@ -2049,6 +3014,10 @@ int webconfig_hal_mac_filter_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_d
 
             if (new_config->acl_map == current_config->acl_map) {
                 wifi_util_dbg_print(WIFI_MGR,"%s %d Same data %d, skipping \n", __func__, __LINE__, vap_index);
+                continue;
+            }
+
+            if (isVapRepurposed(current_config->vap_index)) {
                 continue;
             }
 
@@ -2143,6 +3112,12 @@ int webconfig_hal_mac_filter_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_d
                 }
             }
         }
+    }
+
+    repurposed_vap_index = getRepurposeTargetVapIndex();
+    if ((repurposed_vap_index >= 0) && isVapRepurposed(repurposed_vap_index) &&
+        (sync_repurposed_vap_acl(repurposed_vap_index, true) != RETURN_OK)) {
+        ret = RETURN_ERR;
     }
 
     /* Free all decoded ACL maps that are not aliased to the mgr's live cache */
