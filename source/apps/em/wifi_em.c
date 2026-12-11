@@ -4195,6 +4195,152 @@ cleanup:
     return ret;
 }
 
+static bus_error_t easymesh_disassoc_client_handler(char *event_name, raw_data_t *p_data, bus_user_data_t *userData)
+{
+    (void)userData;
+    disassoc_params_t *disassoc_param;
+    int vap_index;
+    mac_addr_str_t sta_mac_str;
+    mac_addr_str_t bssid_str;
+
+    wifi_util_info_print(WIFI_EM, "%s:%d Received DisassocClient event from Agent\n",
+        __func__, __LINE__);
+
+    if (event_name == NULL || strcmp(event_name, WIFI_EM_DISASSOC_CLIENT) != 0) {
+        wifi_util_error_print(WIFI_EM, "%s:%d Unexpected event: %s\n",
+            __func__, __LINE__, event_name ? event_name : "(null)");
+        return bus_error_invalid_namespace;
+    }
+
+    if (p_data == NULL || p_data->data_type != bus_data_type_bytes ||
+        p_data->raw_data.bytes == NULL ||
+        p_data->raw_data_len < sizeof(disassoc_params_t)) {
+        wifi_util_error_print(WIFI_EM, "%s:%d Invalid data: type=%d len=%u\n",
+            __func__, __LINE__,
+            p_data ? p_data->data_type : -1,
+            p_data ? p_data->raw_data_len : 0);
+        return bus_error_invalid_input;
+    }
+
+    disassoc_param = (disassoc_params_t *)p_data->raw_data.bytes;
+
+    to_mac_str(disassoc_param->sta_mac, sta_mac_str);
+    to_mac_str(disassoc_param->bssid, bssid_str);
+
+    wifi_util_info_print(WIFI_EM,
+        "%s:%d DisassocClient STA=%s BSSID=%s reason=%u silent=%d\n",
+        __func__, __LINE__, sta_mac_str, bssid_str, disassoc_param->reason, disassoc_param->silent);
+
+    if (disassoc_param->silent) {
+        wifi_util_info_print(WIFI_EM,
+            "%s:%d Silent disassoc requested for STA=%s, skipping HAL call\n",
+            __func__, __LINE__, sta_mac_str);
+        return bus_error_success;
+    }
+
+    vap_index = em_get_vap_index_from_bssid(disassoc_param->bssid);
+    if (vap_index < 0) {
+        wifi_util_error_print(WIFI_EM,
+            "%s:%d Could not resolve vap_index for BSSID=%s\n",
+            __func__, __LINE__, bssid_str);
+        return bus_error_invalid_input;
+    }
+
+    wifi_hal_disassoc(vap_index, (int)disassoc_param->reason, disassoc_param->sta_mac);
+
+    wifi_util_info_print(WIFI_EM,
+        "%s:%d Successfully disassociated STA=%s from BSSID=%s (vap=%d)\n",
+        __func__, __LINE__, sta_mac_str, bssid_str, vap_index);
+
+    return bus_error_success;
+}
+
+static bus_error_t easymesh_btm_request_handler(char *event_name, raw_data_t *p_data, bus_user_data_t *userData)
+{
+    (void)userData;
+    btm_request_params_t *params;
+    btm_candidate_params_t *candidates = NULL;
+    wifi_BTMRequest_t *btm_req;
+    mac_addr_str_t sta_mac_str;
+    mac_addr_str_t bssid_str;
+    int vap_index;
+    bus_error_t ret = bus_error_success;
+
+    if (event_name == NULL || strcmp(event_name, WIFI_EM_BTM_REQUEST) != 0) {
+        wifi_util_error_print(WIFI_EM, "%s:%d Unexpected event: %s\n", __func__, __LINE__,
+            event_name ? event_name : "(null)");
+        return bus_error_invalid_namespace;
+    }
+
+    if (p_data == NULL || p_data->data_type != bus_data_type_bytes ||
+        p_data->raw_data.bytes == NULL || p_data->raw_data_len < sizeof(btm_request_params_t)) {
+        wifi_util_error_print(WIFI_EM, "%s:%d Invalid data: type=%d len=%u\n", __func__, __LINE__,
+            p_data ? (int)p_data->data_type : -1, p_data ? p_data->raw_data_len : 0);
+        return bus_error_invalid_input;
+    }
+
+    params = (btm_request_params_t *)p_data->raw_data.bytes;
+
+    to_mac_str(params->sta_mac, sta_mac_str);
+    to_mac_str(params->bssid, bssid_str);
+
+    if (params->num_candidates >= MAX_CANDIDATES ||
+        p_data->raw_data_len < (sizeof(btm_request_params_t) + params->num_candidates * sizeof(btm_candidate_params_t))) {
+        wifi_util_error_print(WIFI_EM, "%s:%d Invalid num_candidates=%u len=%u for STA=%s\n", __func__, __LINE__,
+            params->num_candidates, p_data->raw_data_len, sta_mac_str);
+        return bus_error_invalid_input;
+    }
+
+    vap_index = em_get_vap_index_from_bssid(params->bssid);
+    if (vap_index < 0) {
+        wifi_util_error_print(WIFI_EM, "%s:%d Could not resolve vap_index for BSSID=%s\n", __func__, __LINE__, bssid_str);
+        return bus_error_invalid_input;
+    }
+
+    btm_req = (wifi_BTMRequest_t *)calloc(1, sizeof(wifi_BTMRequest_t));
+    if (btm_req == NULL) {
+        wifi_util_error_print(WIFI_EM, "%s:%d Failed to allocate BTM request\n", __func__, __LINE__);
+        return bus_error_out_of_resources;
+    }
+
+    if (params->num_candidates > 0) {
+        candidates = (btm_candidate_params_t *)calloc(params->num_candidates, sizeof(btm_candidate_params_t));
+        if (candidates == NULL) {
+            wifi_util_error_print(WIFI_EM, "%s:%d Failed to allocate BTM candidates\n", __func__, __LINE__);
+            free(btm_req);
+            return bus_error_out_of_resources;
+        }
+        memcpy(candidates, params->candidates, params->num_candidates * sizeof(btm_candidate_params_t));
+    }
+
+    btm_req->token = params->dialog_token;
+    btm_req->requestMode = params->request_mode;
+    btm_req->timer = params->disassoc_timer;
+    btm_req->validityInterval = params->validity_interval;
+    btm_req->numCandidates = params->num_candidates;
+
+    for (unsigned int i = 0; i < params->num_candidates; i++) {
+        memcpy(btm_req->candidates[i].bssid, candidates[i].bssid, sizeof(bssid_t));
+        btm_req->candidates[i].info = candidates[i].bssid_info;
+        btm_req->candidates[i].opClass = candidates[i].op_class;
+        btm_req->candidates[i].channel = candidates[i].channel;
+        btm_req->candidates[i].phyTable = candidates[i].phy_type;
+    }
+
+    if (wifi_hal_setBTMRequest(vap_index, params->sta_mac, btm_req) != WIFI_HAL_SUCCESS) {
+        wifi_util_error_print(WIFI_EM, "%s:%d wifi_hal_setBTMRequest failed for STA=%s BSSID=%s (vap=%d)\n", __func__,
+            __LINE__, sta_mac_str, bssid_str, vap_index);
+        ret = bus_error_general;
+    } else {
+        wifi_util_info_print(WIFI_EM, "%s:%d Sent BTM Request to STA=%s BSSID=%s (vap=%d) candidates=%u\n", __func__,
+            __LINE__, sta_mac_str, bssid_str, vap_index, params->num_candidates);
+    }
+
+    free(candidates);
+    free(btm_req);
+    return ret;
+}
+
 bus_error_t set_disconn_steady_state(char *name, raw_data_t *p_data, bus_user_data_t *user_data)
 {
     (void)p_data;
@@ -4465,7 +4611,13 @@ int em_init(wifi_app_t *app, unsigned int create_flag)
         { WIFI_EM_FAILED_CONNECTION,        bus_element_type_event,    { NULL, NULL, NULL, NULL, NULL, NULL },               slow_speed,
          ZERO_TABLE,                                                                                                                                 { bus_data_type_string, false, 0, 0, 0, NULL } },
         { WIFI_EM_CLIENT_DISASSOC_STATS,    bus_element_type_event,    { NULL, NULL, NULL, NULL, NULL, NULL },               slow_speed,
-         ZERO_TABLE,                                                                                                                                 { bus_data_type_string, false, 0, 0, 0, NULL } }
+         ZERO_TABLE,                                                                                                                                 { bus_data_type_string, false, 0, 0, 0, NULL } },
+        { WIFI_EM_DISASSOC_CLIENT, bus_element_type_method,
+            { NULL, easymesh_disassoc_client_handler, NULL, NULL, NULL, NULL }, slow_speed, ZERO_TABLE,
+            { bus_data_type_bytes, false, 0, 0, 0, NULL } },
+        { WIFI_EM_BTM_REQUEST, bus_element_type_method,
+            { NULL, easymesh_btm_request_handler, NULL, NULL, NULL, NULL }, slow_speed, ZERO_TABLE,
+            { bus_data_type_bytes, false, 0, 0, 0, NULL } }
     };
 
     policy_config->btm_steering_dslw_policy.sta_count = 0;

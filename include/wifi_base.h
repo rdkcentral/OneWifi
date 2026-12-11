@@ -1615,6 +1615,37 @@ typedef struct {
     operating_class_t operating_classes[EM_MAX_OPERATING_CLASS];
 } channel_scan_request_t;
 
+// Disassociation parameters sent from em_agent to OneWifi via bus
+// Must match em_disassoc_params_t in em_base.h
+typedef struct {
+    mac_address_t   sta_mac;
+    bssid_t         bssid;
+    unsigned int    disassoc_time;
+    unsigned int    reason;
+    bool            silent;
+} __attribute__((__packed__)) disassoc_params_t;
+
+typedef struct {
+    bssid_t         bssid;
+    unsigned int    bssid_info;
+    unsigned char   op_class;
+    unsigned char   channel;
+    unsigned char   phy_type;
+} __attribute__((__packed__)) btm_candidate_params_t;
+
+// BTM Request parameters sent from em_agent to OneWifi via bus
+// Must match em_btm_request_params_t in em_base.h
+typedef struct {
+    mac_address_t   sta_mac;
+    bssid_t         bssid;
+    unsigned char   dialog_token;
+    unsigned char   request_mode;
+    unsigned short  disassoc_timer;
+    unsigned char   validity_interval;
+    unsigned char   num_candidates;
+    btm_candidate_params_t candidates[0];
+} __attribute__((__packed__)) btm_request_params_t;
+
 typedef struct {
     bssid_t bssid;
     ssid_t ssid;
