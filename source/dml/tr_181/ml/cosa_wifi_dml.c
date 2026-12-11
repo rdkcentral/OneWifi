@@ -6554,132 +6554,155 @@ Stats4_GetParamUlongValue
         ULONG*                      puLong
     )
 {
+    wifi_vap_info_t *pcfg = (wifi_vap_info_t *)hInsContext;
+    wifi_monitor_t *monitor_param = (wifi_monitor_t *)get_wifi_monitor();
+    wifi_ssidTrafficStats2_t ssid_stats;
+    unsigned int vap_array_index;
+
+    if ((pcfg == NULL) || (monitor_param == NULL)) {
+        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d Null pointer get fail\n", __FUNCTION__, __LINE__);
+        return FALSE;
+    }
+
+    if (wifi_util_is_vap_index_valid(get_wifi_hal_cap_prop(), (int)pcfg->vap_index) == FALSE) {
+        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d Invalid vap_index %d\n", __FUNCTION__, __LINE__, pcfg->vap_index);
+        return FALSE;
+    }
+    getVAPArrayIndexFromVAPIndex(pcfg->vap_index, &vap_array_index);
+    if (vap_array_index >= MAX_VAP) {
+        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d Invalid vap_array_index %u\n", __FUNCTION__, __LINE__, vap_array_index);
+        return FALSE;
+    }
+
+    /* Filled by the VAP stats collector of the monitor (rdk-wifi-hal, NL vendor command) */
+    pthread_mutex_lock(&monitor_param->data_lock);
+    ssid_stats = monitor_param->bssid_data[vap_array_index].vap_traffic.ssid_stats;
+    pthread_mutex_unlock(&monitor_param->data_lock);
 
     /* check the parameter name and return the corresponding value */
     if( AnscEqualString(ParamName, "BytesSent", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_BytesSent;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "BytesReceived", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_BytesReceived;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "PacketsSent", TRUE))
     {
-        *puLong = 0; 
+        *puLong = ssid_stats.ssid_PacketsSent;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "PacketsReceived", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_PacketsReceived;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "ErrorsSent", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_ErrorsSent;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "ErrorsReceived", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_ErrorsReceived;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "UnicastPacketsSent", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_UnicastPacketsSent;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "UnicastPacketsReceived", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_UnicastPacketsReceived;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "DiscardPacketsSent", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_DiscardedPacketsSent;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "DiscardPacketsReceived", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_DiscardedPacketsReceived;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "MulticastPacketsSent", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_MulticastPacketsSent;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "MulticastPacketsReceived", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_MulticastPacketsReceived;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "BroadcastPacketsSent", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_BroadcastPacketsSent;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "BroadcastPacketsReceived", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_BroadcastPacketsRecevied;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "UnknownProtoPacketsReceived", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_UnknownPacketsReceived;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "RetransCount", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_RetransCount;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "FailedRetransCount", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_FailedRetransCount;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "RetryCount", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_RetryCount;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "MultipleRetryCount", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_MultipleRetryCount;
         return TRUE;
     }
-    
 
     if( AnscEqualString(ParamName, "ACKFailureCount", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_ACKFailureCount;
         return TRUE;
     }
 
     if( AnscEqualString(ParamName, "AggregatedPacketCount", TRUE))
     {
-        *puLong = 0;
+        *puLong = ssid_stats.ssid_AggregatedPacketCount;
         return TRUE;
     }
 	/* CcspTraceWarning(("Unsupported parameter '%s'\n", ParamName)); */

@@ -29,6 +29,8 @@
 #include "wifi_ctrl.h"
 #include "wifi_util.h"
 
+#include "misc.h"
+
 int validate_vap_args(wifi_mon_stats_args_t *args)  
 {
     wifi_platform_property_t *wifi_prop = get_wifi_hal_cap_prop();
@@ -82,26 +84,60 @@ int execute_vap_stats_api(wifi_mon_collector_element_t *c_elem, wifi_monitor_t *
     wifi_mon_stats_args_t *args;  
     vap_traffic_stats_t *vap_stats;
     unsigned int vap_array_index;
-   
-    if ((c_elem == NULL) || (mon_data == NULL) || (c_elem->args == NULL)) {  
-        wifi_util_error_print(WIFI_MON, "%s:%d invalid arguments\n", __func__, __LINE__);  
-        return RETURN_ERR;  
-    }  
-    args = c_elem->args;  
+    wifi_vap_info_t *vap_info;
+    wifi_misc_desc_t *misc;
+    bool enabled;
+
+    if ((c_elem == NULL) || (mon_data == NULL) || (c_elem->args == NULL)) {
+        wifi_util_error_print(WIFI_MON, "%s:%d invalid arguments\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+    args = c_elem->args;
+
+    if (mon_data->radio_presence[args->radio_index] == false) {
+        wifi_util_dbg_print(WIFI_MON, "%s:%d radio_presence is false for radio : %d\n", __func__, __LINE__,
+            args->radio_index);
+        return RETURN_OK;
+    }
+
+    if (wifi_util_is_vap_index_valid(get_wifi_hal_cap_prop(), (int)args->vap_index) == FALSE) {
+        wifi_util_error_print(WIFI_MON, "%s:%d invalid vap_index %d\n", __func__, __LINE__, args->vap_index);
+        return RETURN_ERR;
+    }
+    getVAPArrayIndexFromVAPIndex(args->vap_index, &vap_array_index);
+    if (vap_array_index >= MAX_VAP) {
+        wifi_util_error_print(WIFI_MON, "%s:%d invalid vap_array_index %u for vap_index %d\n", __func__, __LINE__,
+            vap_array_index, args->vap_index);
+        return RETURN_ERR;
+    }
+
     vap_stats = (vap_traffic_stats_t *)calloc(1, sizeof(vap_traffic_stats_t));  
     if (vap_stats == NULL) {  
         wifi_util_error_print(WIFI_MON, "%s:%d calloc failed\n", __func__, __LINE__);
         return RETURN_ERR;  
     }
 
-    /*
-    if (wifi_getxxx(args->vap_index, vap_stats) != RETURN_OK) {  
-        wifi_util_error_print(WIFI_MON, "%s:%d wifi_getxxx failed for vap_index %d\n",  
-            __func__, __LINE__, args->vap_index);  
-        free(vap_stats);  
-        return RETURN_ERR;  
-    } */
-    getVAPArrayIndexFromVAPIndex(args->vap_index, &vap_array_index);
+    vap_info = getVapInfo(args->vap_index);
+    if (vap_info == NULL) {
+        wifi_util_error_print(WIFI_MON, "%s:%d no vap_info for vap_index %d\n", __func__, __LINE__, args->vap_index);
+        free(vap_stats);
+        return RETURN_ERR;
+    }
+    enabled = (vap_info->vap_mode == wifi_vap_mode_sta) ? vap_info->u.sta_info.enabled : vap_info->u.bss_info.enabled;
+
+    /* A disabled VAP has no traffic; its counters are reported as 0 */
+    if (enabled == true) {
+        misc = get_misc_descriptor();
+        if ((misc == NULL) || (misc->wifi_getSSIDTrafficStats2_fn == NULL) ||
+            (misc->wifi_getSSIDTrafficStats2_fn(args->vap_index, &vap_stats->ssid_stats) != RETURN_OK)) {
+            wifi_util_error_print(WIFI_MON, "%s:%d failed to get SSID traffic stats for vap_index %d\n", __func__,
+                __LINE__, args->vap_index);
+            free(vap_stats);
+            return RETURN_ERR;
+        }
+    }
+    /* ssid_{Unicast,Multicast,Broadcast}Bytes{Sent,Received} stay 0: the HAL has no per-cast byte
+     * counters. */
 
     pthread_mutex_lock(&mon_data->data_lock);  
     memcpy(&mon_data->bssid_data[vap_array_index].vap_traffic, vap_stats, sizeof(vap_traffic_stats_t));
@@ -147,13 +183,25 @@ int copy_vap_stats_from_cache(wifi_mon_provider_element_t *p_elem, void **stats,
 {
     vap_traffic_stats_t *out;
     unsigned int vap_array_index;
-    if ((p_elem == NULL) || (mon_cache == NULL) || (p_elem->mon_stats_config == NULL)) {  
-        wifi_util_error_print(WIFI_MON, "%s:%d invalid arguments\n", __func__, __LINE__);  
-        return RETURN_ERR;  
+    if ((p_elem == NULL) || (stats == NULL) || (stat_array_size == NULL) || (mon_cache == NULL) ||
+        (p_elem->mon_stats_config == NULL)) {
+        wifi_util_error_print(WIFI_MON, "%s:%d invalid arguments\n", __func__, __LINE__);
+        return RETURN_ERR;
     }
 
     wifi_util_dbg_print(WIFI_MON, "%s:%d copy_vap_stats_from_cache for vap index: %d\n", __func__, __LINE__, 
     p_elem->mon_stats_config->args.vap_index);
+
+    if (wifi_util_is_vap_index_valid(get_wifi_hal_cap_prop(), (int)p_elem->mon_stats_config->args.vap_index) == FALSE) {
+        wifi_util_error_print(WIFI_MON, "%s:%d invalid vap_index %d\n", __func__, __LINE__,
+            p_elem->mon_stats_config->args.vap_index);
+        return RETURN_ERR;
+    }
+    getVAPArrayIndexFromVAPIndex(p_elem->mon_stats_config->args.vap_index, &vap_array_index);
+    if (vap_array_index >= MAX_VAP) {
+        wifi_util_error_print(WIFI_MON, "%s:%d invalid vap_array_index %u\n", __func__, __LINE__, vap_array_index);
+        return RETURN_ERR;
+    }
 
     pthread_mutex_lock(&mon_cache->data_lock);  
     out = calloc(1, sizeof(vap_traffic_stats_t));  
@@ -162,7 +210,6 @@ int copy_vap_stats_from_cache(wifi_mon_provider_element_t *p_elem, void **stats,
         return RETURN_ERR;  
     }
 
-    getVAPArrayIndexFromVAPIndex(p_elem->mon_stats_config->args.vap_index, &vap_array_index);
     memcpy(out, &mon_cache->bssid_data[vap_array_index].vap_traffic, sizeof(vap_traffic_stats_t));
     pthread_mutex_unlock(&mon_cache->data_lock);  
 
