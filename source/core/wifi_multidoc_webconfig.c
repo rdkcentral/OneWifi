@@ -23,6 +23,8 @@
 #include <msgpack.h>
 #endif
 
+#include <errno.h>
+
 #include "wifi_ctrl.h"
 #include "wifi_mgr.h"
 #include "bus.h"
@@ -1558,6 +1560,101 @@ pErr wifi_home_vap_exec_handler(void *blob)
 
 }
 
+pErr wifi_repurposed_vap_exec_handler(void *blob)
+{
+    pErr execRetVal = NULL;
+    webconfig_subdoc_data_t *data = NULL;
+    wifi_vap_info_t *vap_info = NULL;
+    webconfig_repurposed_vap_t request = webconfig_repurposed_vap_unchanged;
+    cJSON *root = NULL;
+
+    if (blob == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: Null blob\n", __func__, __LINE__);
+        return NULL;
+    }
+    execRetVal = create_execRetVal();
+    if (execRetVal == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: malloc failure\n", __func__, __LINE__);
+        return NULL;
+    }
+
+    root = cJSON_Parse((char *)blob);
+    if ((root == NULL) || (decode_repurposed_vap_object(root, &request) != webconfig_error_none) ||
+        (request == webconfig_repurposed_vap_unchanged)) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: %s blob without a boolean %s.Enabled, rejected\n",
+            __func__, __LINE__, WIFI_REPURPOSED_VAP_SUBDOC, WIFI_REPURPOSED_VAP_OBJECT);
+        execRetVal->ErrorCode = VALIDATION_FALIED;
+        strncpy(execRetVal->ErrorMsg, "Invalid " WIFI_REPURPOSED_VAP_OBJECT,
+            sizeof(execRetVal->ErrorMsg) - 1);
+        goto done;
+    }
+
+    if (getRepurposeTargetVapIndex() < 0) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: no vap to repurpose, %s blob rejected\n", __func__,
+            __LINE__, WIFI_REPURPOSED_VAP_SUBDOC);
+        execRetVal->ErrorCode = VALIDATION_FALIED;
+        strncpy(execRetVal->ErrorMsg,
+            WIFI_REPURPOSED_VAP_OBJECT " not supported: no vap to repurpose",
+            sizeof(execRetVal->ErrorMsg) - 1);
+        goto done;
+    }
+
+    if (request == webconfig_repurposed_vap_enable) {
+        data = (webconfig_subdoc_data_t *)malloc(sizeof(webconfig_subdoc_data_t));
+        vap_info = (wifi_vap_info_t *)malloc(sizeof(wifi_vap_info_t));
+        if ((data == NULL) || (vap_info == NULL)) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: malloc failed, %s enable not checked\n",
+                __func__, __LINE__, WIFI_REPURPOSED_VAP_SUBDOC);
+            execRetVal->ErrorCode = WIFI_HAL_FAILURE;
+            strncpy(execRetVal->ErrorMsg, "malloc failure", sizeof(execRetVal->ErrorMsg) - 1);
+            goto done;
+        }
+        webconfig_init_subdoc_data(data);
+        if (derive_repurposed_vap_config(&data->u.decoded.hal_cap.wifi_prop,
+                data->u.decoded.radios, data->u.decoded.repurposed_vap_wpa2, vap_info) !=
+            webconfig_error_none) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: %s enable not applicable, rejected\n",
+                __func__, __LINE__, WIFI_REPURPOSED_VAP_SUBDOC);
+            execRetVal->ErrorCode = VALIDATION_FALIED;
+            strncpy(execRetVal->ErrorMsg,
+                WIFI_REPURPOSED_VAP_OBJECT " enable not applicable: no repurposed vap config",
+                sizeof(execRetVal->ErrorMsg) - 1);
+            goto done;
+        }
+    }
+
+    cJSON_Delete(root);
+    root = NULL;
+    free(vap_info);
+    vap_info = NULL;
+    free(data);
+    data = NULL;
+    switch (apply_repurposed_vap_request(request == webconfig_repurposed_vap_enable,
+        MAX_REPURPOSED_VAP_BLOB_APPLY_TIMEOUT)) {
+    case RETURN_OK:
+        break;
+    case ETIMEDOUT:
+        execRetVal->ErrorCode = WIFI_HAL_FAILURE;
+        strncpy(execRetVal->ErrorMsg, WIFI_REPURPOSED_VAP_OBJECT " not applied in time",
+            sizeof(execRetVal->ErrorMsg) - 1);
+        break;
+    default:
+        execRetVal->ErrorCode = WIFI_HAL_FAILURE;
+        strncpy(execRetVal->ErrorMsg, (request == webconfig_repurposed_vap_enable) ?
+            WIFI_REPURPOSED_VAP_OBJECT " enable failed" : WIFI_REPURPOSED_VAP_OBJECT
+            " disable failed", sizeof(execRetVal->ErrorMsg) - 1);
+        break;
+    }
+
+done:
+    if (root != NULL) {
+        cJSON_Delete(root);
+    }
+    free(vap_info);
+    free(data);
+    return execRetVal;
+}
+
 #define MAX_JSON_BUFSIZE 21240
 
 char *unpackDecode(const char* enb)
@@ -2123,7 +2220,8 @@ int register_multicomp_subdocs()
     return RETURN_OK;
 }
 
-static char *sub_docs[] = { "privatessid", "homessid", "ignitewifi", (char *)0 };
+static char *sub_docs[] = { "privatessid", "homessid", "ignitewifi", WIFI_REPURPOSED_VAP_SUBDOC,
+    (char *)0 };
 int register_single_subdocs()
 {
 #ifdef ONEWIFI_RDKB_APP_SUPPORT
@@ -2287,6 +2385,49 @@ void webconf_process_ignitewifi(const char *enb)
         PushBlobRequest(execDataPf);
         wifi_util_info_print(WIFI_CTRL, "%s:%d: PushBlobRequest Complete\n", __func__, __LINE__);
     }
+#endif
+}
+
+void webconf_process_repurposed_vap(const char *enb)
+{
+#ifdef ONEWIFI_RDKB_APP_SUPPORT
+    char *blob_buf = unpackDecode(enb);
+    if (blob_buf == NULL) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: %s blob: invalid msgpack\n", __func__, __LINE__,
+            WIFI_REPURPOSED_VAP_SUBDOC);
+        return;
+    }
+
+    uint32_t t_version = 0;
+    uint16_t tx_id = 0;
+    if (!webconf_ver_txn(blob_buf, &t_version, &tx_id)) {
+        free(blob_buf);
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: %s blob: no version or transaction id\n", __func__,
+            __LINE__, WIFI_REPURPOSED_VAP_SUBDOC);
+        return;
+    }
+
+    execData *execDataPf = (execData *)malloc(sizeof(execData));
+    if (execDataPf == NULL) {
+        free(blob_buf);
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: %s blob: malloc failure\n", __func__, __LINE__,
+            WIFI_REPURPOSED_VAP_SUBDOC);
+        return;
+    }
+    memset(execDataPf, 0, sizeof(execData));
+    execDataPf->txid = tx_id;
+    execDataPf->version = t_version;
+    execDataPf->numOfEntries = 1;
+    strncpy(execDataPf->subdoc_name, WIFI_REPURPOSED_VAP_SUBDOC,
+        sizeof(execDataPf->subdoc_name) - 1);
+    execDataPf->user_data = (void *)blob_buf;
+    execDataPf->calcTimeout = webconf_timeout_handler;
+    execDataPf->executeBlobRequest = wifi_repurposed_vap_exec_handler;
+    execDataPf->rollbackFunc = webconf_rollback_handler;
+    execDataPf->freeResources = webconf_free_resources;
+    PushBlobRequest(execDataPf);
+    wifi_util_info_print(WIFI_CTRL, "%s:%d: %s blob version:%u txid:%u pushed\n", __func__,
+        __LINE__, WIFI_REPURPOSED_VAP_SUBDOC, t_version, tx_id);
 #endif
 }
 

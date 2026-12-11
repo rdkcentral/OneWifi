@@ -27,6 +27,13 @@
 #include "wifi_util.h"
 #include "vap_svc.h"
 
+#include "util.h"
+
+#ifdef NL80211_ACL
+extern INT wifi_hal_addApAclDevice(INT apIndex, CHAR *DeviceMacAddress);
+extern INT wifi_hal_delApAclDevice(INT apIndex, CHAR *DeviceMacAddress);
+#endif
+
 struct vap_svc *svc;
 
 int svc_init(vap_svc_t *svc, vap_svc_type_t type)
@@ -156,6 +163,79 @@ int update_acl_entries(wifi_vap_info_map_t *tgt_vap_map)
     return RETURN_OK;
 }
 
+int sync_repurposed_vap_acl(unsigned int vap_index, bool apply_to_hal)
+{
+    rdk_wifi_vap_info_t *vap_info, *private_vap_info;
+    acl_entry_t *acl_entry, *private_acl_entry;
+    mac_addr_str_t mac_str;
+    int ret = RETURN_OK;
+
+    if (isVapRepurposeTarget(vap_index) == false) {
+        return RETURN_ERR;
+    }
+
+    vap_info = get_wifidb_rdk_vap_info(vap_index);
+    private_vap_info = get_wifidb_rdk_vap_info(getPrivateApFromRadioIndex(getRadioIndexFromAp(vap_index)));
+    if ((vap_info == NULL) || (private_vap_info == NULL) || (private_vap_info->acl_map == NULL)) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: no acl map for vap_index:%d\n", __func__, __LINE__,
+            vap_index);
+        return RETURN_ERR;
+    }
+    if ((vap_info->acl_map == NULL) && ((vap_info->acl_map = hash_map_create()) == NULL)) {
+        return RETURN_ERR;
+    }
+
+    acl_entry = hash_map_get_first(vap_info->acl_map);
+    while (acl_entry != NULL) {
+        to_mac_str(acl_entry->mac, mac_str);
+        str_tolower(mac_str);
+        acl_entry = hash_map_get_next(vap_info->acl_map, acl_entry);
+        if (hash_map_get(private_vap_info->acl_map, mac_str) != NULL) {
+            continue;
+        }
+#ifdef NL80211_ACL
+        if (apply_to_hal && (wifi_hal_delApAclDevice(vap_index, mac_str) != RETURN_OK)) {
+#else
+        if (apply_to_hal && (wifi_delApAclDevice(vap_index, mac_str) != RETURN_OK)) {
+#endif
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: wifi_delApAclDevice failed. vap_index:%d "
+                "MAC:'%s'\n", __func__, __LINE__, vap_index, mac_str);
+            ret = RETURN_ERR;
+            continue;
+        }
+        free(hash_map_remove(vap_info->acl_map, mac_str));
+    }
+
+    private_acl_entry = hash_map_get_first(private_vap_info->acl_map);
+    while (private_acl_entry != NULL) {
+        to_mac_str(private_acl_entry->mac, mac_str);
+        str_tolower(mac_str);
+        acl_entry = hash_map_get(vap_info->acl_map, mac_str);
+        if (acl_entry != NULL) {
+            memcpy(acl_entry, private_acl_entry, sizeof(acl_entry_t));
+#ifdef NL80211_ACL
+        } else if (apply_to_hal && (wifi_hal_addApAclDevice(vap_index, mac_str) != RETURN_OK)) {
+#else
+        } else if (apply_to_hal && (wifi_addApAclDevice(vap_index, mac_str) != RETURN_OK)) {
+#endif
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: wifi_addApAclDevice failed. vap_index:%d "
+                "MAC:'%s'\n", __func__, __LINE__, vap_index, mac_str);
+            ret = RETURN_ERR;
+        } else if ((acl_entry = (acl_entry_t *)malloc(sizeof(acl_entry_t))) != NULL) {
+            memcpy(acl_entry, private_acl_entry, sizeof(acl_entry_t));
+            hash_map_put(vap_info->acl_map, strdup(mac_str), acl_entry);
+        } else {
+            ret = RETURN_ERR;
+        }
+        private_acl_entry = hash_map_get_next(private_vap_info->acl_map, private_acl_entry);
+    }
+
+    wifi_util_dbg_print(WIFI_CTRL, "%s:%d: vap_index:%d mirrors %u entries of the private list, "
+        "hal:%d ret:%d\n", __func__, __LINE__, vap_index, hash_map_count(vap_info->acl_map),
+        apply_to_hal, ret);
+    return ret;
+}
+
 wifi_interface_name_idex_map_t *get_wifi_hal_capability_info(wifi_platform_property_t *wifi_prop, wifi_vap_info_t *old_vap_info)
 {
     wifi_interface_name_idex_map_t *if_prop = NULL;
@@ -221,8 +301,12 @@ int vap_svc_start_stop(vap_svc_t *svc, unsigned int radio_index, bool enable)
 {
     uint8_t num_of_radios;
     uint8_t i, j;
+    int repurposed_j;
     bool enabled[MAX_NUM_VAP_PER_RADIO] = { false };
     rdk_wifi_vap_info_t tgt_rdk_vaps[MAX_NUM_VAP_PER_RADIO], *rdk_vaps;
+#if defined(_WNXL11BWL_PRODUCT_REQ_)
+    rdk_wifi_vap_info_t *private_rdk;
+#endif
     wifi_vap_info_map_t *vap_map = NULL;
     wifi_vap_info_map_t *tgt_vap_map = (wifi_vap_info_map_t*)calloc(1, sizeof(wifi_vap_info_map_t));
 
@@ -255,8 +339,14 @@ int vap_svc_start_stop(vap_svc_t *svc, unsigned int radio_index, bool enable)
 
         memset(tgt_vap_map, 0, sizeof(wifi_vap_info_map_t));
         memset(tgt_rdk_vaps, 0, sizeof(tgt_rdk_vaps));
+        repurposed_j = -1;
         for (j = 0; j < vap_map->num_vaps; j++) {
             if (svc->is_my_fn(vap_map->vap_array[j].vap_index) == false) {
+                continue;
+            }
+
+            if (isVapRepurposed(vap_map->vap_array[j].vap_index)) {
+                repurposed_j = j;
                 continue;
             }
 
@@ -314,6 +404,36 @@ int vap_svc_start_stop(vap_svc_t *svc, unsigned int radio_index, bool enable)
         update_acl_entries(tgt_vap_map);
 
         update_vap_hal_prop_bridge_name(svc, tgt_vap_map);
+
+        if (repurposed_j < 0) {
+            continue;
+        }
+
+        memset(tgt_vap_map, 0, sizeof(wifi_vap_info_map_t));
+        memcpy(&tgt_vap_map->vap_array[0], &vap_map->vap_array[repurposed_j], sizeof(wifi_vap_info_t));
+        memcpy(&tgt_rdk_vaps[0], &rdk_vaps[repurposed_j], sizeof(rdk_wifi_vap_info_t));
+#if defined(_WNXL11BWL_PRODUCT_REQ_)
+        private_rdk = get_wifidb_rdk_vap_info(getPrivateApFromRadioIndex(i));
+        tgt_rdk_vaps[0].exists = (private_rdk != NULL) && private_rdk->exists;
+#endif
+        tgt_vap_map->num_vaps = 1;
+        enabled[0] = tgt_vap_map->vap_array[0].u.bss_info.enabled;
+        tgt_vap_map->vap_array[0].u.bss_info.enabled &= (enable && tgt_rdk_vaps[0].exists);
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: vap_index:%d created alone: start:%d enabled:%d\n",
+            __func__, __LINE__, tgt_vap_map->vap_array[0].vap_index, enable,
+            tgt_vap_map->vap_array[0].u.bss_info.enabled);
+        if (wifi_hal_createVAP(i, tgt_vap_map) != RETURN_OK) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: repurposed vap create failure: vap_index:%d\n",
+                __func__, __LINE__, tgt_vap_map->vap_array[0].vap_index);
+            if (enable) {
+                wifidb_reload_wifi_vap_config(tgt_vap_map->vap_array[0].vap_name);
+                sync_repurposed_vap_bridge_members(false);
+            }
+            continue;
+        }
+        tgt_vap_map->vap_array[0].u.bss_info.enabled = enabled[0];
+        update_global_cache(tgt_vap_map, tgt_rdk_vaps);
+        update_acl_entries(tgt_vap_map);
     }
 
     free(tgt_vap_map);
