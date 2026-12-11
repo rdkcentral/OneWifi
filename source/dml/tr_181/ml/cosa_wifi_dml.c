@@ -4227,6 +4227,22 @@ Radio_SetParamStringValue
             return FALSE;
         }
 
+#ifdef CONFIG_IEEE80211BE
+        if ((wifi_variant & WIFI_80211_VARIANT_BE) && !(wifi_variant & WIFI_80211_VARIANT_AX)) {
+            wifi_util_error_print(WIFI_DMCLI,"%s:%d: be requires ax to be set, pString=%s\n",
+                    __func__, __LINE__, pString);
+            return FALSE;
+        }
+#endif /* CONFIG_IEEE80211BE */
+#ifdef CONFIG_IEEE80211BN
+        if ((wifi_variant & WIFI_80211_VARIANT_BN) &&
+                (!(wifi_variant & WIFI_80211_VARIANT_AX) || !(wifi_variant & WIFI_80211_VARIANT_BE))) {
+            wifi_util_error_print(WIFI_DMCLI,"%s:%d: bn requires ax and be to be set, pString=%s\n",
+                    __func__, __LINE__, pString);
+            return FALSE;
+        }
+#endif /* CONFIG_IEEE80211BN */
+
         // TODO: for debug purpouses only
         static const char * const wifi_mode_strings[] =
         {
@@ -5798,7 +5814,7 @@ SSID_SetParamBoolValue
             rdk_vap_info->exists = bValue;
         }
 
-#if !defined(_WNXL11BWL_PRODUCT_REQ_) && !defined(_PP203X_PRODUCT_REQ_) && !defined(_GREXT02ACTS_PRODUCT_REQ_)
+#if !defined(_WNXL11BWL_PRODUCT_REQ_) && !defined(_PP203X_PRODUCT_REQ_) && !defined(_MERCURY_PRODUCT_REQ_)
         if (bValue == false) {
             wifi_util_error_print(WIFI_DMCLI,"%s:%d User is Trying to disable SSID for vap_index=%d\n",__FUNCTION__,__LINE__,vapInfo->vap_index);
         }
