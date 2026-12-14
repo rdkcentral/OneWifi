@@ -4936,12 +4936,12 @@ int device_associated(int ap_index, wifi_associated_dev_t *associated_dev)
     }
 
     frame = &assoc_data.sta_data.msg_data;
-    if (frame->frame.len != 0) {
+    if ((frame->frame.len > ASSOC_REQ_MAC_HEADER_LEN) && (frame->frame.len <= MAX_FRAME_SZ)){
         parse_assoc_ies((uint8_t *)(frame->data + ASSOC_REQ_MAC_HEADER_LEN),
             (size_t)(frame->frame.len - ASSOC_REQ_MAC_HEADER_LEN), &assoc_data);
-    }
-    else {
-        wifi_util_dbg_print(WIFI_MON, "%s:%d Cannot parse assoc ies: frame len is 0\n", __func__, __LINE__);
+    } else {
+        wifi_util_dbg_print(WIFI_MON, "%s:%d Cannot parse assoc ies: frame len [%d] smaller than required header len [%d]\n",
+            __func__, __LINE__, frame->frame.len, ASSOC_REQ_MAC_HEADER_LEN);
     }
 
     // Updating MLDAddr from STA MAC if MLD is enabled but MLDAddr is not populated.
@@ -5417,7 +5417,7 @@ long get_sys_uptime()
  unsigned int get_upload_period  (int oldInterval)
  {
      FILE *fp;
-     char buff[64];
+     char buff[64] = {0};
      char *ptr;
      int logInterval=oldInterval;
      struct timeval polling_time = {0};
@@ -5442,7 +5442,12 @@ long get_sys_uptime()
      }
      fclose(fp);
 
-     return atoi(buff);
+     /* /tmp is world-writable: accept only values within the same limits as the WiFi DB value */
+     logInterval = atoi(buff);
+     if ((logInterval < Min_LogInterval) || (logInterval > Max_LogInterval)) {
+         return readLogInterval();
+     }
+     return logInterval;
 }
 
 wifi_monitor_t *get_wifi_monitor()
