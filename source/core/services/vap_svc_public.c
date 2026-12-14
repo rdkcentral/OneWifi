@@ -31,7 +31,7 @@
 
 bool vap_svc_is_public(unsigned int vap_index)
 {
-    return isVapHotspot(vap_index) ? true : false;
+    return (isVapHotspot(vap_index) && !isVapRepurposed(vap_index)) ? true : false;
 }
 
 int vap_svc_public_start(vap_svc_t *svc, unsigned int radio_index, wifi_vap_info_map_t *map)
@@ -141,7 +141,8 @@ int update_managementFramePower(void *arg) {
     for(itr = 0; itr < num_radios; itr++) {
         vap_info_map = get_wifidb_vap_map(itr);
         for(itrj = 0; itrj < getMaxNumberVAPsPerRadio(itr); itrj++) {
-            if(isVapHotspot(vap_info_map->vap_array[itrj].vap_index) && vap_info_map->vap_array[itrj].u.bss_info.enabled) {
+            if (vap_svc_is_public(vap_info_map->vap_array[itrj].vap_index) &&
+                vap_info_map->vap_array[itrj].u.bss_info.enabled) {
                 wifi_getApManagementFramePowerControl(vap_info_map->vap_array[itrj].vap_index, &output);
                 if(output == 0) {
                     wifi_util_info_print(WIFI_CTRL,"%s:%d setting mgmtPower:%d index:%d \n", __func__,__LINE__, vap_info_map->vap_array[itrj].u.bss_info.mgmtPowerControl, vap_info_map->vap_array[itrj].vap_index);
@@ -166,6 +167,14 @@ int vap_svc_public_update(vap_svc_t *svc, unsigned int radio_index, wifi_vap_inf
     wifi_mgr_t *mgr = (wifi_mgr_t *)get_wifimgr_obj();
 
     ctrl = &mgr->ctrl;
+
+    for (i = 0; i < map->num_vaps; i++) {
+        if (isVapRepurposed(map->vap_array[i].vap_index)) {
+            wifi_util_info_print(WIFI_CTRL, "%s:%d: vap_index:%d is repurposed, hotspot "
+                "configuration rejected\n", __func__, __LINE__, map->vap_array[i].vap_index);
+            return RETURN_ERR;
+        }
+    }
 
     p_tgt_vap_map = (wifi_vap_info_map_t *) malloc( sizeof(wifi_vap_info_map_t) );
     if (p_tgt_vap_map == NULL) {
@@ -435,7 +444,7 @@ void process_xfinity_rrm(vap_svc_event_t event)
             continue;
         }
         for(unsigned int j = 0; j < wifi_vap_map->num_vaps; ++j) {
-            if(strstr(wifi_vap_map->vap_array[j].vap_name, "hotspot") == NULL) {
+            if (vap_svc_is_public(wifi_vap_map->vap_array[j].vap_index) == false) {
                 continue;
             }
             if ((strcmp(wifi_vap_map->vap_array[j].vap_name,"hotspot_open_2g") == 0) &&

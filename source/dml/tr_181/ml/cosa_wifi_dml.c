@@ -606,7 +606,17 @@ WiFi_GetParamUlongValue
     if( AnscEqualString(ParamName, "Status", TRUE))
     {
         UINT numOfRadios = get_num_radio_dml();
-        *puLong = numOfRadios;
+        wifi_radio_operationParam_t *radioParam;
+        BOOL anyRadioUp = FALSE;
+
+        for (UINT index = 0; index < numOfRadios; index++) {
+            radioParam = get_dml_radio_operation_param(index);
+            if (radioParam != NULL && radioParam->enable) {
+                anyRadioUp = TRUE; /* Up */
+                break;
+            }
+        }
+        *puLong = anyRadioUp ? 2 : 1; /* 2 = Up, 1 = Down */
         return TRUE;
     }
 
@@ -8959,6 +8969,11 @@ Security_SetParamBoolValue
     if (AnscEqualString(ParamName, "X_RDKCENTRAL-COM_TransitionDisable", TRUE))
     {
         if (l_security_cfg->wpa3_transition_disable != bValue) {
+            if (repurposed_vap_security_locked(instance_number - 1)) {
+                wifi_util_error_print(WIFI_DMCLI, "%s:%d: %s %s rejected while the repurposed "
+                    "vap feature is enabled\n", __func__, __LINE__, vapInfo->vap_name, ParamName);
+                return FALSE;
+            }
             l_security_cfg->wpa3_transition_disable = bValue;
             wifi_util_dbg_print(WIFI_DMCLI,"%s:%d:wpa3_transition_disable=%d Value=%d\n",
                 __func__, __LINE__, l_security_cfg->wpa3_transition_disable, bValue);
@@ -9118,6 +9133,11 @@ Security_SetParamUlongValue
     {
         if ( l_security_cfg->encr != uValue )
         {
+            if (repurposed_vap_security_locked(instance_number - 1)) {
+                wifi_util_error_print(WIFI_DMCLI, "%s:%d: %s %s rejected while the repurposed "
+                    "vap feature is enabled\n", __func__, __LINE__, vapInfo->vap_name, ParamName);
+                return FALSE;
+            }
 	    wifi_util_dbg_print(WIFI_DMCLI,"%s:%d:X_CISCO_COM_EncryptionMethod=%d Value = %d  \n",__func__, __LINE__,l_security_cfg->encr,uValue);
             /* collect value */
             l_security_cfg->encr = uValue;
@@ -9270,6 +9290,16 @@ Security_SetParamStringValue
     if (!ParamName || !pString)
         return FALSE;
 
+    if (isVapRepurposed(instance_number - 1) &&
+        (AnscEqualString(ParamName, "KeyPassphrase", TRUE) ||
+         AnscEqualString(ParamName, "X_COMCAST-COM_KeyPassphrase", TRUE) ||
+         AnscEqualString(ParamName, "PreSharedKey", TRUE) ||
+         AnscEqualString(ParamName, "SAEPassphrase", TRUE))) {
+        wifi_util_error_print(WIFI_DMCLI, "%s:%d: %s %s rejected: the repurposed vap has the "
+            "passphrase of the private vaps\n", __func__, __LINE__, vapInfo->vap_name, ParamName);
+        return FALSE;
+    }
+
     /* check the parameter name and set the corresponding value */
     rc = strcmp_s("ModeEnabled", strlen("ModeEnabled"), ParamName, &ind);
     ERR_CHK(rc);
@@ -9289,9 +9319,19 @@ Security_SetParamStringValue
         wifi_util_dbg_print(WIFI_DMCLI, "%s:%d old mode: %d new mode: %d\n", __func__, __LINE__,
             l_security_cfg->mode, TmpMode);
 
+        if (isVapRepurposed(instance_number - 1)) {
+            return (repurposed_vap_security_mode_set(instance_number - 1, TmpMode) == RETURN_OK) ?
+                TRUE : FALSE;
+        }
+
         if (TmpMode == l_security_cfg->mode)
         {
             return TRUE;
+        }
+        if (repurposed_vap_security_locked(instance_number - 1)) {
+            wifi_util_error_print(WIFI_DMCLI, "%s:%d: %s %s rejected while the repurposed vap "
+                "feature is enabled\n", __func__, __LINE__, vapInfo->vap_name, ParamName);
+            return FALSE;
         }
 
         if (radioOperation->band == WIFI_FREQUENCY_6_BAND &&
@@ -9636,6 +9676,11 @@ Security_SetParamStringValue
         }
         if (l_security_cfg->mfp == mfp)
             return TRUE;
+        if (repurposed_vap_security_locked(instance_number - 1)) {
+            wifi_util_error_print(WIFI_DMCLI, "%s:%d: %s %s rejected while the repurposed vap "
+                "feature is enabled\n", __func__, __LINE__, vapInfo->vap_name, ParamName);
+            return FALSE;
+        }
         const char *MFPConfigOptions[MFPCONFIG_OPTIONS_SET] = {"Disabled", "Optional", "Required"};
         int mfpOptions_match = 0;
         for(i = 0; i < MFPCONFIG_OPTIONS_SET; i++)
@@ -21422,6 +21467,254 @@ TCM_SetParamBoolValue
             push_rfc_dml_cache_to_one_wifidb(bValue, wifi_event_type_tcm_secure_6g_rfc);
             wifi_util_dbg_print(WIFI_DMCLI, "%s:%d TCM Secure6G rfc set to %d\n", __FUNCTION__, __LINE__, bValue);
         }
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+/***********************************************************************
+
+ APIs for Object:
+
+    WiFi.Repurposed2GVap.
+
+    *  Repurposed2GVap_GetParamBoolValue
+    *  Repurposed2GVap_SetParamBoolValue
+    *  Repurposed2GVap_GetParamStringValue
+    *  Repurposed2GVap_SetParamStringValue
+
+***********************************************************************/
+/**********************************************************************
+
+    caller:     owner of this object
+
+    prototype:
+
+        BOOL
+        Repurposed2GVap_GetParamBoolValue
+            (
+                ANSC_HANDLE                 hInsContext,
+                char*                       ParamName,
+                BOOL*                       pBool
+            );
+
+    description:
+
+        This function is called to retrieve Boolean parameter value;
+
+        Enable: the repurposed private 2.4 GHz VAP feature flag, as
+        persisted in wifidb (Wifi_Rfc_Config repurposed_vap_enable).
+
+        Status: TRUE once the feature is enabled and the target VAP
+        holds the repurposed role; FALSE on a device without a VAP
+        to repurpose.
+
+    argument:   ANSC_HANDLE                 hInsContext,
+                The instance handle;
+
+                char*                       ParamName,
+                The parameter name;
+
+                BOOL*                       pBool
+                The buffer of returned boolean value;
+
+    return:     TRUE if succeeded.
+
+**********************************************************************/
+BOOL
+Repurposed2GVap_GetParamBoolValue
+    (
+        ANSC_HANDLE                 hInsContext,
+        char*                       ParamName,
+        BOOL*                       pBool
+    )
+{
+    UNREFERENCED_PARAMETER(hInsContext);
+
+    if (AnscEqualString(ParamName, "Enable", TRUE)) {
+        *pBool = get_wifi_db_rfc_parameters()->repurposed_vap_enable;
+        return TRUE;
+    }
+    if (AnscEqualString(ParamName, "Status", TRUE)) {
+        *pBool = (getRepurposeTargetVapIndex() >= 0) && get_wifictrl_obj()->repurposed_vap_status;
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+/**********************************************************************
+
+    caller:     owner of this object
+
+    prototype:
+
+        BOOL
+        Repurposed2GVap_SetParamBoolValue
+            (
+                ANSC_HANDLE                 hInsContext,
+                char*                       ParamName,
+                BOOL                        bValue
+            );
+
+    description:
+
+        This function is called to set BOOL parameter value;
+
+        Enable: queues the enable or disable request to the control
+        thread, which applies it and persists the flag; the set
+        returns before the apply. Refused when the device has no VAP
+        to repurpose or the enable cannot be derived from the private
+        VAPs. Status is read-only.
+
+    argument:   ANSC_HANDLE                 hInsContext,
+                The instance handle;
+
+                char*                       ParamName,
+                The parameter name;
+
+                BOOL                        bValue
+                The updated BOOL value;
+
+    return:     TRUE if succeeded.
+
+**********************************************************************/
+BOOL
+Repurposed2GVap_SetParamBoolValue
+    (
+        ANSC_HANDLE                 hInsContext,
+        char*                       ParamName,
+        BOOL                        bValue
+    )
+{
+    UNREFERENCED_PARAMETER(hInsContext);
+
+    if (AnscEqualString(ParamName, "Enable", TRUE)) {
+        return (set_repurposed_vap_enable(bValue) == RETURN_OK) ? TRUE : FALSE;
+    }
+
+    return FALSE;
+}
+
+/**********************************************************************
+
+    caller:     owner of this object
+
+    prototype:
+
+        ULONG
+        Repurposed2GVap_GetParamStringValue
+            (
+                ANSC_HANDLE                 hInsContext,
+                char*                       ParamName,
+                char*                       pValue,
+                ULONG*                      pUlSize
+            );
+
+    description:
+
+        This function is called to retrieve string parameter value;
+
+        SubdocData: write-only, read as an empty string.
+
+    argument:   ANSC_HANDLE                 hInsContext,
+                The instance handle;
+
+                char*                       ParamName,
+                The parameter name;
+
+                char*                       pValue,
+                The string value buffer;
+
+                ULONG*                      pUlSize
+                The buffer of length of string value;
+
+    return:     0 if succeeded;
+                -1 if not supported.
+
+**********************************************************************/
+ULONG
+Repurposed2GVap_GetParamStringValue
+    (
+        ANSC_HANDLE                 hInsContext,
+        char*                       ParamName,
+        char*                       pValue,
+        ULONG*                      pUlSize
+    )
+{
+    UNREFERENCED_PARAMETER(hInsContext);
+    UNREFERENCED_PARAMETER(pUlSize);
+
+    if (AnscEqualString(ParamName, "SubdocData", TRUE)) {
+        pValue[0] = '\0';
+        return 0;
+    }
+
+    return -1;
+}
+
+/**********************************************************************
+
+    caller:     owner of this object
+
+    prototype:
+
+        BOOL
+        Repurposed2GVap_SetParamStringValue
+            (
+                ANSC_HANDLE                 hInsContext,
+                char*                       ParamName,
+                char*                       pString
+            );
+
+    description:
+
+        This function is called to set string parameter value;
+
+        SubdocData: the repurposed2gvap blob of webcfg (base64
+        msgpack), handed to the webconfig framework, which applies
+        it and acknowledges it to webcfg; the set returns before the
+        apply. Refused when the value is missing or empty.
+
+    argument:   ANSC_HANDLE                 hInsContext,
+                The instance handle;
+
+                char*                       ParamName,
+                The parameter name;
+
+                char*                       pString
+                The updated string value;
+
+    return:     TRUE if succeeded.
+
+**********************************************************************/
+BOOL
+Repurposed2GVap_SetParamStringValue
+    (
+        ANSC_HANDLE                 hInsContext,
+        char*                       ParamName,
+        char*                       pString
+    )
+{
+    UNREFERENCED_PARAMETER(hInsContext);
+
+    if ((ParamName == NULL) || (pString == NULL)) {
+        wifi_util_error_print(WIFI_DMCLI, "%s:%d: %s set without data\n", __func__, __LINE__,
+            (ParamName != NULL) ? ParamName : "parameter");
+        return FALSE;
+    }
+
+    if (AnscEqualString(ParamName, "SubdocData", TRUE)) {
+        if (pString[0] == '\0') {
+            wifi_util_error_print(WIFI_DMCLI, "%s:%d: %s set with an empty blob\n", __func__,
+                __LINE__, ParamName);
+            return FALSE;
+        }
+
+        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d: %s set, %zu bytes\n", __func__, __LINE__,
+            ParamName, strlen(pString));
+        webconf_process_repurposed_vap(pString);
         return TRUE;
     }
 
