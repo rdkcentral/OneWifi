@@ -383,7 +383,7 @@ void csi_set_client_mac(char *r_mac_list, int csi_session_number)
         csi_disable_client(csi);
         for(i = 0; i<csi->no_of_mac; i++) {
             csi->mac_is_connected[i] = FALSE;
-            csi->ap_index[mac_ctr] = -1;
+            csi->ap_index[i] = -1;
             memset(&csi->mac_list[i], 0, sizeof(mac_addr_t));
         }
         csi->no_of_mac = 0;
@@ -394,7 +394,10 @@ void csi_set_client_mac(char *r_mac_list, int csi_session_number)
     if (strlen(mac_list) > 0)  {
         gettimeofday(&t_now, NULL);
         while ((mac_tok = strtok_r(rest, ",", &rest))) {
-
+            if (mac_ctr >= MAX_CSI_CLIENTS_PER_SESSION) {
+                wifi_util_error_print(WIFI_APPS, "%s:%d: more than %d clients, ignoring the rest\n", __func__, __LINE__, MAX_CSI_CLIENTS_PER_SESSION);
+                break;
+            }
             wifi_util_dbg_print(WIFI_APPS, "%s: Mac %s\n",__func__, mac_tok);
             str_to_mac_bytes(mac_tok,(unsigned char*)&csi->mac_list[mac_ctr]);
             csi->no_of_mac++;
