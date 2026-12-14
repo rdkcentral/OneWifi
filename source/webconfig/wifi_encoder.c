@@ -757,9 +757,10 @@ webconfig_error_t encode_wifi_global_config(const wifi_global_param_t *global_in
     //VlanCfgVersion
     cJSON_AddNumberToObject(global_obj, "VlanCfgVersion", global_info->vlan_cfg_version);
 
+#ifndef EASY_MESH_NODE
     //WpsPin
     cJSON_AddSafeStringToObject(global_obj, "WpsPin", global_info->wps_pin, sizeof(global_info->wps_pin));
-    
+#endif
     // BandsteeringEnable
     cJSON_AddBoolToObject(global_obj, "BandsteeringEnable", (const cJSON_bool)global_info->bandsteering_enable);
 
@@ -805,6 +806,7 @@ webconfig_error_t encode_wifi_global_config(const wifi_global_param_t *global_in
     //FixedWmmParams
     cJSON_AddNumberToObject(global_obj, "FixedWmmParams", global_info->fixed_wmm_params);
 
+#ifndef EASY_MESH_NODE
     //WifiRegionCode
     cJSON_AddSafeStringToObject(global_obj, "WifiRegionCode", global_info->wifi_region_code, sizeof(global_info->wifi_region_code));
 
@@ -828,7 +830,7 @@ webconfig_error_t encode_wifi_global_config(const wifi_global_param_t *global_in
 
     //TxRxRateList
     cJSON_AddStringToObject(global_obj, "TxRxRateList", global_info->txrx_rate_list);
-
+#endif
     // MgtFrameRateLimitEnable
     cJSON_AddBoolToObject(global_obj, "MgtFrameRateLimitEnable",
         global_info->mgt_frame_rate_limit_enable);
@@ -1909,7 +1911,7 @@ bool should_print_assoc_client(assoclist_type_t type, client_state_t state)
 
 bool should_include_frame_data(assoclist_type_t type, client_state_t state)
 {
-    return (type == assoclist_type_add && state == client_state_connected);
+    return ((type == assoclist_type_add || type == assoclist_type_full) && state == client_state_connected);
 }
 
 cJSON *create_assoc_clients_vap_object(cJSON *assoc_array, const char *vap_name)
@@ -2150,6 +2152,50 @@ webconfig_error_t encode_mac_object(rdk_wifi_vap_info_t *rdk_vap_info, cJSON *ob
     return webconfig_error_none;
 }
 
+webconfig_error_t encode_repurposed_vap_object(webconfig_repurposed_vap_t config,
+    const wifi_vap_info_t *vap_info, const rdk_wifi_vap_info_t *rdk_vap_info, cJSON *json)
+{
+    cJSON *obj, *vap_obj;
+
+    if (json == NULL) {
+        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: NULL pointer\n", __func__, __LINE__);
+        return webconfig_error_encode;
+    }
+
+    if (config == webconfig_repurposed_vap_unchanged) {
+        return webconfig_error_none;
+    }
+
+    obj = cJSON_CreateObject();
+    cJSON_AddItemToObject(json, WIFI_REPURPOSED_VAP_OBJECT, obj);
+    cJSON_AddBoolToObject(obj, "Enabled", config == webconfig_repurposed_vap_enable);
+    wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d: %s Enabled:%d\n", __func__, __LINE__,
+        WIFI_REPURPOSED_VAP_OBJECT, config == webconfig_repurposed_vap_enable);
+
+    if (config == webconfig_repurposed_vap_enable) {
+        if ((vap_info == NULL) || (rdk_vap_info == NULL)) {
+            wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: NULL vap pointer\n", __func__, __LINE__);
+            return webconfig_error_encode;
+        }
+        vap_obj = cJSON_CreateObject();
+        cJSON_AddItemToObject(obj, "VapConfig", vap_obj);
+        if (encode_private_vap_object(vap_info, rdk_vap_info, vap_obj) != webconfig_error_none) {
+            wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Failed to encode %s\n", __func__,
+                __LINE__, vap_info->vap_name);
+            return webconfig_error_encode;
+        }
+#ifdef FEATURE_SUPPORT_WPS
+        if (cJSON_GetObjectItem(vap_obj, "WpsConfigMethodsEnabled") == NULL) {
+            cJSON_AddNumberToObject(vap_obj, "WpsConfigMethodsEnabled",
+                vap_info->u.bss_info.wps.methods);
+            cJSON_AddStringToObject(vap_obj, "WpsConfigPin", vap_info->u.bss_info.wps.pin);
+        }
+#endif
+    }
+
+    return webconfig_error_none;
+}
+
 webconfig_error_t encode_levl_object(const levl_config_t *levl, cJSON *levl_obj)
 {
     if ((levl == NULL) || (levl_obj == NULL)) {
@@ -2310,7 +2356,6 @@ webconfig_error_t encode_csi_object(queue_t *csi_queue, cJSON *csi_obj)
 webconfig_error_t encode_device_info(wifi_platform_property_t *wifi_prop, cJSON *device_obj)
 {
     mac_addr_str_t mac_str;
-    mac_addr_str_t lan_mac_str;
        //Manufacturer
     cJSON_AddSafeStringToObject(device_obj, "Manufacturer", wifi_prop->manufacturer, sizeof(wifi_prop->manufacturer));
 
@@ -2326,10 +2371,6 @@ webconfig_error_t encode_device_info(wifi_platform_property_t *wifi_prop, cJSON 
     //CMMAC
     to_mac_str(wifi_prop->cm_mac, mac_str);
     cJSON_AddStringToObject(device_obj, "CMMAC", mac_str);
-
-    //al_1905_mac
-    to_mac_str(wifi_prop->al_1905_mac, lan_mac_str);
-    cJSON_AddStringToObject(device_obj, "AL1905-MAC", lan_mac_str);
 
     return webconfig_error_none; 
 }
@@ -3399,8 +3440,7 @@ webconfig_error_t encode_em_sta_link_metrics_object(const em_assoc_sta_link_metr
     char mac_str[32];
     cJSON *assoc_sta_link_metrics_obj, *error_code_obj, *assoc_sta_ext_link_metrics_obj, *param_obj, *temp_obj, *param_arr;
 
-    for (int i = 0; i < sta_link_metrics->sta_count; i++)
-    {
+    for (unsigned int i = 0; i < sta_link_metrics->sta_count; i++) {
         param_obj = cJSON_CreateObject();
         if (param_obj == NULL) {
             wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d: json create object failed\n", __func__, __LINE__);
@@ -3410,7 +3450,8 @@ webconfig_error_t encode_em_sta_link_metrics_object(const em_assoc_sta_link_metr
 
         uint8_mac_to_string_mac(sta_link_metrics->per_sta_metrics[i].sta_mac, mac_str);
         cJSON_AddStringToObject(param_obj, "STA MAC", mac_str);
-        cJSON_AddStringToObject(param_obj, "Client Type", sta_link_metrics->per_sta_metrics[i].client_type);
+        cJSON_AddStringToObject(param_obj, "Client Type",
+            (const char *)sta_link_metrics->per_sta_metrics[i].client_type);
 
         // Associated STA Link Metrics
         if (sta_link_metrics->per_sta_metrics[i].assoc_sta_link_metrics.num_bssid != 0)
@@ -3554,6 +3595,7 @@ webconfig_error_t encode_em_sta_traffic_stats_object(int sta_cnt,
         cJSON_AddNumberToObject(param_obj, "RxPacketsErrors", sta_traffic_stats[i].rx_packtes_errs);
         cJSON_AddNumberToObject(param_obj, "RetransmissionCount", sta_traffic_stats[i].retrans_cnt);
     }
+    return webconfig_error_none;
 }
 
 // merge with existing one, later
@@ -3577,7 +3619,7 @@ webconfig_error_t encode_sta_link_metrics_object(per_sta_metrics_t *sta_metrics,
 
         uint8_mac_to_string_mac(sta_metrics[i].sta_mac, mac_str);
         cJSON_AddStringToObject(param_obj, "STA MAC", mac_str);
-        cJSON_AddStringToObject(param_obj, "Client Type", sta_metrics[i].client_type);
+        cJSON_AddStringToObject(param_obj, "Client Type", (const char *)sta_metrics[i].client_type);
 
         // Associated STA Link Metrics
         if (sta_metrics[i].assoc_sta_link_metrics.num_bssid != 0) {
@@ -3704,8 +3746,7 @@ webconfig_error_t encode_sta_link_metrics_object(per_sta_metrics_t *sta_metrics,
 webconfig_error_t encode_em_ap_metrics_report_object(rdk_wifi_radio_t *radio,
     em_per_radio_report_t *radio_report, cJSON *emap_metrics_report_obj)
 {
-    cJSON *error_code_obj, *param_obj, *temp_obj, *param_arr;
-    int radio_index = radio_report->radio_index;
+    cJSON *param_obj, *temp_obj, *param_arr;
     wifi_vap_info_map_t *vap_map = NULL;
     wifi_vap_info_t *vap = NULL;
     em_vap_metrics_t *ap_metrics = NULL;
@@ -3753,7 +3794,7 @@ webconfig_error_t encode_em_ap_metrics_report_object(rdk_wifi_radio_t *radio,
     }
     cJSON_AddItemToObject(emap_metrics_report_obj, "Vap Info", param_arr);
 
-    for (int j = 0; j < radio->vaps.num_vaps; j++) {
+    for (unsigned int j = 0; j < radio->vaps.num_vaps; j++) {
         vap = &vap_map->vap_array[j];
         if (vap == NULL) {
             continue;

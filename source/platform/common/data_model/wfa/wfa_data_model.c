@@ -66,6 +66,26 @@ static bus_error_t wfa_network_get(char *event_name, raw_data_t *p_data,struct b
     return status;
 }
 
+static bus_error_t wfa_device_get(char *event_name, raw_data_t *p_data, struct bus_user_data *user_data)
+{
+    uint32_t device_index = 0;
+    char     extension[64] = {0};
+
+    sscanf(event_name, DATAELEMS_NETWORK "Device.%u.%63s", &device_index, extension);
+    wifi_util_dbg_print(WIFI_DMCLI, "%s:%d get event:[%s][%s]\n", __func__, __LINE__, event_name, extension);
+
+    if (!STR_CMP(extension, "APMLDNumberOfEntries") &&
+        !STR_CMP(extension, "RadioNumberOfEntries")) {
+        return default_get_param_value(event_name, p_data, user_data);
+    }
+
+    bus_error_t status = wfa_device_get_param_value(NULL, extension, p_data);
+    if (status != bus_error_success)
+        wifi_util_error_print(WIFI_DMCLI,"%s:%d wifi param get failed for:[%s][%s]\r\n", __func__, __LINE__, event_name, extension);
+
+    return status;
+}
+
 static bus_error_t wfa_network_ssid_get(char *event_name, raw_data_t *p_data, struct bus_user_data * user_data)
 {
     bus_error_t status = bus_error_invalid_input;
@@ -218,7 +238,20 @@ bus_error_t de_apmld_sync_handler(char const* tableName, bus_data_prop_t *inPara
     UINT num_row = p_dml_param->table_de_apmld_index;
     wifi_util_dbg_print(WIFI_DMCLI,"%s:%d enter %s, numrow %d, numapmld %d\r\n", __func__, __LINE__, tableName, num_row, num_apmld);
 
+    if (num_row != num_apmld) {
+        UINT clamped_num_row = (num_row > MLD_UNIT_COUNT) ? MLD_UNIT_COUNT : num_row;
+        //reset stamld indexes for APMLDs since APMLDs will be unregistered during de_sync_rows
+        for (uint32_t i = 0; i < clamped_num_row; i++) {
+            p_dml_param->table_de_stamld_index[i] = 0;
+        }
+    }
+
     de_sync_rows(tableName, num_row, num_apmld, &p_dml_param->table_de_apmld_index, false);
+    if (p_dml_param->table_de_apmld_index > MLD_UNIT_COUNT) {
+        wifi_util_error_print(WIFI_DMCLI,"%s:%d invalid APMLD index\r\n", __func__, __LINE__);
+        return bus_error_general;
+    }
+
     return bus_error_success;
 }
 
@@ -385,7 +418,7 @@ int wfa_set_bus_callbackfunc_pointers(const char *full_namespace, bus_callback_t
 
         /* Device.WiFi.DataElements.Network.Device.{i} */
         { DE_DEVICE_TABLE, {
-            default_get_param_value,         default_set_param_value,
+            wfa_device_get,                  default_set_param_value,
             de_device_table_add_row_handler, de_device_table_remove_row_handler,
             default_event_sub_handler,       NULL }
         },
