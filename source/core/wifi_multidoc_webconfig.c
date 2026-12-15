@@ -60,6 +60,7 @@ size_t webconf_timeout_handler(size_t numOfEntries)
     return (numOfEntries * 90);
 }
 
+#ifdef ONEWIFI_RDKB_APP_SUPPORT
 static int webconf_rollback_handler(void)
 {
     //TODO: what should rollback handler do in the context of OneWifi
@@ -69,7 +70,6 @@ static int webconf_rollback_handler(void)
 }
 
 
-#ifdef ONEWIFI_RDKB_APP_SUPPORT
 /* local functions */
 static int decode_ssid_blob(wifi_vap_info_t *vap_info, cJSON *ssid,bool managed_wifi, pErr execRetVal);
 static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr execRetVal);
@@ -2325,9 +2325,10 @@ int register_multicomp_subdocs()
 #endif
     return RETURN_OK;
 }
-
+#ifdef ONEWIFI_RDKB_APP_SUPPORT
 static char *sub_docs[] = { "privatessid", "homessid", "ignitewifi", WIFI_REPURPOSED_VAP_SUBDOC,
     (char *)0 };
+#endif
 int register_single_subdocs()
 {
 #ifdef ONEWIFI_RDKB_APP_SUPPORT
