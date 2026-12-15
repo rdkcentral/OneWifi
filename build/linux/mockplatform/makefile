@@ -305,6 +305,7 @@ CSOURCES = $(wildcard $(ONE_WIFI_HOME)/source/db/wifi_db.c) \
 	$(ONE_WIFI_HOME)/source/core/wifi_ctrl.c	\
 	$(ONE_WIFI_HOME)/source/core/wifi_ctrl_rbus_handlers.c	\
 	$(ONE_WIFI_HOME)/source/core/wifi_ctrl_queue_handlers.c	\
+	$(ONE_WIFI_HOME)/source/core/wifi_ctrl_acs.c	\
 	$(ONE_WIFI_HOME)/source/core/wifi_ctrl_webconfig.c	\
 	$(ONE_WIFI_HOME)/source/core/wifi_multidoc_webconfig.c	\
 	$(ONE_WIFI_HOME)/source/core/wifi_mgr.c	\
