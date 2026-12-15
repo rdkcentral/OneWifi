@@ -96,6 +96,9 @@ extern "C" {
 #define MAX_WIFI_SCHED_CSA_TIMEOUT     (8 * 1000)
 
 #define MAX_HOTSPOT_BLOB_SET_TIMEOUT             100
+#ifndef MAX_REPURPOSED_VAP_BLOB_APPLY_TIMEOUT
+#define MAX_REPURPOSED_VAP_BLOB_APPLY_TIMEOUT    80
+#endif
 #define MAX_WEBCONFIG_HOTSPOT_BLOB_SET_TIMEOUT   120
 #define MAX_VAP_RE_CFG_APPLY_RETRY     2
 
@@ -242,6 +245,14 @@ typedef struct hotspot_cfg_sem_param {
     bool cfg_status;
 } hotspot_cfg_sem_param_t;
 
+typedef struct {
+    wifi_security_modes_t mode;
+    wifi_encryption_method_t encr;
+    wifi_mfp_cfg_t mfp;
+    wifi_security_key_type_t key_type;
+    BOOL wpa3_transition_disable;
+} repurposed_vap_security_mode_t;
+
 typedef struct wifi_ctrl {
     bool                exit_ctrl;
     queue_t             *queue;
@@ -296,6 +307,11 @@ typedef struct wifi_ctrl {
     bool                hotspot_client_dhcp_failure_subscribed;
     bool                multiap_sta_enabled;
     int                 multiap_timer_id;
+    bool                repurposed_vap_status;
+    bool                repurposed_security_converted;
+    repurposed_vap_security_mode_t repurposed_security_original[MAX_VAP];
+    bool                repurposed_request_pending;
+    bool                repurposed_request_enable;
 } wifi_ctrl_t;
 
 
@@ -377,6 +393,33 @@ UINT getPrivateApFromRadioIndex(UINT radioIndex);
 UINT getApFromRadioIndex(UINT radioIndex, char* vap_prefix);
 CHAR* getVAPName(UINT apIndex);
 BOOL isVapPrivate(UINT apIndex);
+int getRepurposeTargetVapIndex(void);
+bool isVapRepurposeTarget(unsigned int vap_index);
+bool isVapRepurposed(unsigned int vap_index);
+bool isVapPrivateNetwork(unsigned int vap_index);
+#define REPURPOSED_L2NET_RELEASED_FILE "/tmp/.repurposed_l2net_released"
+int init_repurposed_vap_config(void);
+int sync_repurposed_vap_bridge_members(bool repurposed);
+int webconfig_hal_repurposed_vap_apply(wifi_ctrl_t *ctrl, bool enable,
+    const wifi_vap_info_t *vap_config);
+int webconfig_hal_repurposed_vap_force_apply(wifi_ctrl_t *ctrl);
+int webconfig_hal_repurposed_vap_security_apply(wifi_ctrl_t *ctrl, bool wpa2);
+int notify_repurposed_vap_param(wifi_ctrl_t *ctrl, const char *name, bool value);
+int set_repurposed_vap_enable(bool enable);
+void webconf_process_repurposed_vap(const char *enb);
+int encode_repurposed_vap_request(wifi_ctrl_t *ctrl, bool enable, webconfig_subdoc_data_t *data);
+int apply_repurposed_vap_request(bool enable, unsigned int timeout_sec);
+bool repurposed_vap_request_waited(bool enable);
+void repurposed_vap_request_done(bool enable, bool applied);
+bool repurposed_vap_security_resolve(unsigned int vap_index, wifi_vap_security_t *sec,
+    wifi_vap_security_t *original);
+void repurposed_vap_security_saved(unsigned int vap_index, const wifi_vap_security_t *original,
+    const wifi_vap_security_t *applied);
+void repurposed_vap_security_cache_convert(unsigned int vap_index, wifi_vap_security_t *sec);
+bool repurposed_vap_security_locked(unsigned int vap_index);
+bool repurposed_vap_wpa2_get(void);
+int repurposed_vap_security_mode_set(unsigned int vap_index, wifi_security_modes_t mode);
+int publish_repurposed_vap_status(wifi_ctrl_t *ctrl);
 BOOL isVapXhs(UINT apIndex);
 BOOL isVapHotspot(UINT apIndex);
 BOOL isVapHotspotOpen(UINT apIndex);
@@ -476,6 +519,7 @@ void hotspot_timing_stop(void);
 int reboot_device(void* arg);
 void convert_freq_to_channel(wifi_freq_bands_t band, unsigned int freq,
     unsigned char *channel);
+void bus_get_vap_init_parameter(const char *name, unsigned int *ret_val);
 
 #if defined(CONFIG_IEEE80211BE)
 void update_mld_groups(webconfig_subdoc_decoded_data_t *data, char **vap_names,
