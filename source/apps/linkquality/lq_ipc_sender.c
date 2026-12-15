@@ -102,7 +102,7 @@ static void lq_ipc_log_stats_entries(uint32_t msg_type, const void *entries,
         }
 	/* AUTH-ASSOC-CODE trace: reason/status codes forwarded onewifi -> WEI */
 	if (msg_type == LQ_IPC_MSG_CAFFINITY_EVENT) {
-            wifi_util_info_print(WIFI_APPS,
+            wifi_util_dbg_print(WIFI_APPS,
                 "AUTH-ASSOC-CODE [IPC-SEND] MAC=%s event=%d status_code=%u vap=%u radio=%u\n",
                 s[i].mac_str, s[i].event, s[i].status_code, s[i].vap_index, s[i].radio_index);
         }
@@ -221,9 +221,6 @@ int lq_ipc_send(uint32_t msg_type, const void *entries,
         ret = sendto(lq_ipc_fd, buf, (size_t)tlv_len, MSG_DONTWAIT,
                      (struct sockaddr *)&addr, sizeof(addr));
         if (ret >= 0) {
-            wifi_util_info_print(WIFI_APPS,
-                "%s:%d [IPC-SEND] %s sent %zd bytes OK (count=%u attempt=%d)\n",
-                __func__, __LINE__, lq_msg_type_str(msg_type), ret, count, attempt);
             break;
         }
 

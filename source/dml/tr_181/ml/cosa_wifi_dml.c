@@ -87,7 +87,8 @@
 #endif
 
 #if defined(_COSA_BCM_MIPS_) || defined(_XB6_PRODUCT_REQ_) || defined(_COSA_BCM_ARM_) || defined(_PLATFORM_TURRIS_) || \
-    defined(_XER5_PRODUCT_REQ_) || defined(_SCER11BEL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_)
+    defined(_XER5_PRODUCT_REQ_) || defined(_SCER11BEL_PRODUCT_REQ_) || defined(_SCXF11BFL_PRODUCT_REQ_) || \
+    defined(_XER2_PRODUCT_REQ_)
 #include "ccsp_base_api.h"
 #include "messagebus_interface_helper.h"
 
@@ -4226,6 +4227,22 @@ Radio_SetParamStringValue
             return FALSE;
         }
 
+#ifdef CONFIG_IEEE80211BE
+        if ((wifi_variant & WIFI_80211_VARIANT_BE) && !(wifi_variant & WIFI_80211_VARIANT_AX)) {
+            wifi_util_error_print(WIFI_DMCLI,"%s:%d: be requires ax to be set, pString=%s\n",
+                    __func__, __LINE__, pString);
+            return FALSE;
+        }
+#endif /* CONFIG_IEEE80211BE */
+#ifdef CONFIG_IEEE80211BN
+        if ((wifi_variant & WIFI_80211_VARIANT_BN) &&
+                (!(wifi_variant & WIFI_80211_VARIANT_AX) || !(wifi_variant & WIFI_80211_VARIANT_BE))) {
+            wifi_util_error_print(WIFI_DMCLI,"%s:%d: bn requires ax and be to be set, pString=%s\n",
+                    __func__, __LINE__, pString);
+            return FALSE;
+        }
+#endif /* CONFIG_IEEE80211BN */
+
         // TODO: for debug purpouses only
         static const char * const wifi_mode_strings[] =
         {
@@ -5004,7 +5021,7 @@ AMSDU_TID_GetEntry(ANSC_HANDLE hInsContext, ULONG nIndex, ULONG *pInsNumber)
 
 BOOL AMSDU_TID_SetParamBoolValue(ANSC_HANDLE hInsContext, char *ParamName, BOOL bValue)
 {
-#if !defined(_XB8_PRODUCT_REQ_) && !defined(_XB10_PRODUCT_REQ_) && !defined(_SCER11BEL_PRODUCT_REQ_) && !defined(_SCXF11BFL_PRODUCT_REQ_)
+#if !defined(_XB8_PRODUCT_REQ_) && !defined(_XB10_PRODUCT_REQ_) && !defined(_SCER11BEL_PRODUCT_REQ_) && !defined(_SCXF11BFL_PRODUCT_REQ_) && !defined(_XER2_PRODUCT_REQ_)	
     wifi_util_dbg_print(WIFI_DMCLI, "%s:%d AMSDU not supported on the device\n", __func__,
         __LINE__);
     return FALSE;
@@ -5087,7 +5104,7 @@ BOOL AMSDU_TID_SetParamBoolValue(ANSC_HANDLE hInsContext, char *ParamName, BOOL 
 
 BOOL AMSDU_TID_GetParamBoolValue(ANSC_HANDLE hInsContext, char *ParamName, BOOL *pBool)
 {
-#if !defined(_XB8_PRODUCT_REQ_) && !defined(_XB10_PRODUCT_REQ_) && !defined(_SCER11BEL_PRODUCT_REQ_) && !defined(_SCXF11BFL_PRODUCT_REQ_)
+#if !defined(_XB8_PRODUCT_REQ_) && !defined(_XB10_PRODUCT_REQ_) && !defined(_SCER11BEL_PRODUCT_REQ_) && !defined(_SCXF11BFL_PRODUCT_REQ_) && !defined(_XER2_PRODUCT_REQ_)
     wifi_util_dbg_print(WIFI_DMCLI, "%s:%d AMSDU not supported on the device\n", __func__,
         __LINE__);
     return FALSE;
@@ -5411,10 +5428,11 @@ SSID_GetParamIntValue
             *pInt = -1;
             return TRUE;
         }
-        if (pcfg->u.bss_info.mld_info.common_info.mld_enable == FALSE) {
+
+        if (pcfg->u.bss_info.mld_info.common_info.mld_id == UNDEFINED_MLD_ID) {
             *pInt = -1;
         } else {
-            *pInt = pcfg->u.bss_info.mld_info.common_info.mld_id;
+            *pInt = (int)pcfg->u.bss_info.mld_info.common_info.mld_id;
         }
         return TRUE;
     }
@@ -5796,7 +5814,7 @@ SSID_SetParamBoolValue
             rdk_vap_info->exists = bValue;
         }
 
-#if !defined(_WNXL11BWL_PRODUCT_REQ_) && !defined(_PP203X_PRODUCT_REQ_) && !defined(_GREXT02ACTS_PRODUCT_REQ_)
+#if !defined(_WNXL11BWL_PRODUCT_REQ_) && !defined(_PP203X_PRODUCT_REQ_) && !defined(_MERCURY_PRODUCT_REQ_)
         if (bValue == false) {
             wifi_util_error_print(WIFI_DMCLI,"%s:%d User is Trying to disable SSID for vap_index=%d\n",__FUNCTION__,__LINE__,vapInfo->vap_index);
         }
@@ -5940,10 +5958,7 @@ SSID_SetParamIntValue
         return FALSE;
     }
     /* check the parameter name and set the corresponding value */
-    if( AnscEqualString(ParamName, "MLDUnit", TRUE))
-    {
-        BOOL tmp_mld_enable = FALSE;
-
+    if (AnscEqualString(ParamName, "MLDUnit", TRUE)) {
         if (isVapSTAMesh(pcfg->vap_index)) {
             wifi_util_error_print(WIFI_DMCLI,"%s:%d VAP is sta VAP\n", __FUNCTION__, __LINE__);
             return FALSE;
@@ -5952,21 +5967,15 @@ SSID_SetParamIntValue
             wifi_util_error_print(WIFI_DMCLI,"%s:%d Invalid MLDUnit value %d\n", __FUNCTION__,__LINE__,iValue);
             return FALSE;
         }
-        wifi_util_info_print(WIFI_DMCLI,"%s:%d MLD Unit %d\n", __FUNCTION__, __LINE__, iValue);
-        tmp_mld_enable = (iValue == -1) ? FALSE : TRUE;
+        wifi_util_info_print(WIFI_DMCLI, "%s:%d MLD Unit %d\n", __FUNCTION__, __LINE__, iValue);
 
-        if (vapInfo->u.bss_info.mld_info.common_info.mld_enable == tmp_mld_enable) {
-            if (!tmp_mld_enable && vapInfo->u.bss_info.mld_info.common_info.mld_id == UNDEFINED_MLD_ID)
-                return TRUE;
-            if (tmp_mld_enable && vapInfo->u.bss_info.mld_info.common_info.mld_id == (UINT)iValue)
-                return TRUE;
+        UINT new_id = (iValue == -1) ? UNDEFINED_MLD_ID : (UINT)iValue;
+        if (vapInfo->u.bss_info.mld_info.common_info.mld_id == new_id) {
+            return TRUE;
         }
+
         wifi_util_dbg_print(WIFI_DMCLI,"%s:%d Updating MLD Unit to value %d\n", __FUNCTION__, __LINE__, iValue);
-        vapInfo->u.bss_info.mld_info.common_info.mld_enable = tmp_mld_enable;
-        if (vapInfo->u.bss_info.mld_info.common_info.mld_enable)
-            vapInfo->u.bss_info.mld_info.common_info.mld_id = iValue;
-        else
-            vapInfo->u.bss_info.mld_info.common_info.mld_id = UNDEFINED_MLD_ID;
+        vapInfo->u.bss_info.mld_info.common_info.mld_id = new_id;
 
         set_dml_cache_vap_config_changed(instance_number - 1);
         return TRUE;
@@ -9236,7 +9245,7 @@ Security_SetParamStringValue
                 break;
             case wifi_security_mode_wpa2_personal:
                 l_security_cfg->u.key.type = wifi_security_key_type_psk;
-                l_security_cfg->mfp = wifi_mfp_cfg_optional;
+                l_security_cfg->mfp = wifi_mfp_cfg_disabled;
                 /* Preserve AES/AES+TKIP and normalize invalid carry-over values. */
                 apply_wpa2_personal_encr_policy(l_security_cfg);
                 break;
@@ -10440,7 +10449,7 @@ PreAssocDeny_GetParamStringValue
     /* check the parameter name and return the corresponding value */
     if( AnscEqualString(ParamName, "RssiUpThresholdSupported", TRUE))
     {
-        snprintf(pValue,*pUlSize,"disabled, 10 to 100");
+        snprintf(pValue,*pUlSize,"disabled, -50 to -95");
         return 0;
     }
 
@@ -20476,9 +20485,11 @@ InterworkingService_SetParamStringValue
             else
             {
                 wifi_util_dbg_print(WIFI_DMCLI,"%s:%d Input string too long for vap %s\n", __FUNCTION__, __LINE__, pcfg->vap_name);
+                cJSON_Delete(p_root);
                 return FALSE;
             }
-	    set_dml_cache_vap_config_changed(instance_number - 1);
+            cJSON_Delete(p_root);
+            set_dml_cache_vap_config_changed(instance_number - 1);
             return TRUE;
         }
     }
@@ -20851,6 +20862,7 @@ Passpoint_SetParamStringValue
                 cJSON_Delete(p_root);
                 return FALSE;
             }
+            cJSON_Delete(p_root);
 	    set_dml_cache_vap_config_changed(instance_number - 1);
             return TRUE;
         }
