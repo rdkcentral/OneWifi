@@ -2491,6 +2491,13 @@ webconfig_error_t translate_vap_object_to_easymesh_for_dml(webconfig_subdoc_data
                     wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation of mesh sta vap to EM failed for %d\n", __func__, __LINE__, vap->vap_index);
                     return webconfig_error_translate_to_easymesh;
                 }
+#ifdef UWM_CTRL_WPS_SUPPORT
+            } else if (is_vap_onboarding(wifi_prop, vap->vap_index) == TRUE) {
+                // Onboarding VAPs (AP.5/AP.6) have no em_bss_info row, skip them
+                wifi_util_dbg_print(WIFI_WEBCONFIG,"%s:%d: Dedicated onboarding: skipping onboarding VAP %s (idx %d) in vap->EM translate\n",
+                    __func__, __LINE__, vap->vap_name, vap->vap_index);
+                continue;
+#endif /* UWM_CTRL_WPS_SUPPORT */
             } else {
                 wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Unknown vap type %d\n", __func__, __LINE__, vap->vap_index);
                 return webconfig_error_translate_to_easymesh;
@@ -2618,6 +2625,13 @@ webconfig_error_t translate_vap_object_to_easymesh_bss_info(webconfig_subdoc_dat
                     wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation of mesh sta vap to EM failed for %d\n", __func__, __LINE__, vap->vap_index);
                     return webconfig_error_translate_to_easymesh;
                 }
+#ifdef UWM_CTRL_WPS_SUPPORT
+            } else if (is_vap_onboarding(wifi_prop, vap->vap_index) == TRUE) {
+                // Onboarding VAPs (AP.5/AP.6) have no em_bss_info row, skip them
+                wifi_util_dbg_print(WIFI_WEBCONFIG,"%s:%d: Dedicated onboarding: skipping onboarding VAP %s (idx %d) in vap->EM translate\n",
+                    __func__, __LINE__, vap->vap_name, vap->vap_index);
+                continue;
+#endif /* UWM_CTRL_WPS_SUPPORT */
             } else {
                 wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Unknown vap type %d\n", __func__, __LINE__, vap->vap_index);
                 return webconfig_error_translate_to_easymesh;
@@ -2753,6 +2767,13 @@ webconfig_error_t translate_per_radio_vap_object_to_easymesh_bss_info(webconfig_
                     wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation of mesh sta vap to EM failed for %d\n", __func__, __LINE__, vap->vap_index);
                     return webconfig_error_translate_to_easymesh;
                 }
+#ifdef UWM_CTRL_WPS_SUPPORT
+            } else if (is_vap_onboarding(wifi_prop, vap->vap_index) == TRUE) {
+                // Onboarding VAPs (AP.5/AP.6) have no em_bss_info row, skip them
+                wifi_util_dbg_print(WIFI_WEBCONFIG,"%s:%d: Dedicated onboarding: skipping onboarding VAP %s (idx %d) in vap->EM translate\n",
+                    __func__, __LINE__, vap->vap_name, vap->vap_index);
+                continue;
+#endif /* UWM_CTRL_WPS_SUPPORT */
             } else {
                 wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Unknown vap type %d\n", __func__, __LINE__, vap->vap_index);
                 return webconfig_error_translate_to_easymesh;
@@ -3192,6 +3213,13 @@ webconfig_error_t translate_from_easymesh_bssinfo_to_vap_per_radio(webconfig_sub
                 wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation from EM to  mesh sta vap  failed for %d\n", __func__, __LINE__, vap->vap_index);
                 return webconfig_error_translate_from_easymesh;
             }
+#ifdef UWM_CTRL_WPS_SUPPORT
+        } else if (is_vap_onboarding(wifi_prop, vap->vap_index) == TRUE) {
+            // Controller never pushes credentials for onboarding VAPs (AP.5/AP.6), skip them
+            wifi_util_dbg_print(WIFI_WEBCONFIG,"%s:%d: Dedicated onboarding: skipping onboarding VAP %s (idx %d) in EM translate\n",
+                __func__, __LINE__, vap->vap_name, vap->vap_index);
+            continue;
+#endif /* UWM_CTRL_WPS_SUPPORT */
         } else {
             wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Unknown vap type %d\n", __func__, __LINE__, vap->vap_index);
             return webconfig_error_translate_from_easymesh;
@@ -3432,6 +3460,13 @@ webconfig_error_t translate_from_easymesh_bssinfo_to_vap_object(webconfig_subdoc
                     wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation from EM to  mesh sta vap  failed for %d\n", __func__, __LINE__, vap->vap_index);
                     return webconfig_error_translate_from_easymesh;
                 }
+#ifdef UWM_CTRL_WPS_SUPPORT
+            } else if (is_vap_onboarding(wifi_prop, vap->vap_index) == TRUE) {
+                // Controller never pushes credentials for onboarding VAPs (AP.5/AP.6), skip them
+                wifi_util_dbg_print(WIFI_WEBCONFIG,"%s:%d: Dedicated onboarding: skipping onboarding VAP %s (idx %d) in EM translate\n",
+                    __func__, __LINE__, vap->vap_name, vap->vap_index);
+                continue;
+#endif /* UWM_CTRL_WPS_SUPPORT */
             } else {
                 wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Unknown vap type %d\n", __func__, __LINE__, vap->vap_index);
                 return webconfig_error_translate_from_easymesh;
@@ -3700,6 +3735,13 @@ webconfig_error_t   translate_vap_object_from_easymesh_to_dml(webconfig_subdoc_d
                     wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation of mesh_stavap to EM failed for %d\n", __func__, __LINE__, vap->vap_index);
                     return webconfig_error_translate_from_easymesh;
                 }
+#ifdef UWM_CTRL_WPS_SUPPORT
+            } else if (is_vap_onboarding(wifi_prop, vap->vap_index) == TRUE) {
+                // Controller never pushes credentials for onboarding VAPs (AP.5/AP.6), skip them
+                wifi_util_dbg_print(WIFI_WEBCONFIG,"%s:%d: Dedicated onboarding: skipping onboarding VAP %s (idx %d) in EM->vap translate\n",
+                    __func__, __LINE__, vap->vap_name, vap->vap_index);
+                continue;
+#endif /* UWM_CTRL_WPS_SUPPORT */
             } else {
                 wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Unknown vap type %d\n", __func__, __LINE__, vap->vap_index);
                 return webconfig_error_translate_from_easymesh;
