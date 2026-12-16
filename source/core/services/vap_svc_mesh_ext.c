@@ -48,7 +48,7 @@
 #define WIFI_VARIANT_ERROR 0
 
 #define PATH_TO_RSSI_NORMALIZER_FILE "/tmp/rssi_normalizer_2_4.cfg"
-#define DEFAULT_RSSI_NORMALIZER_2_4_VALUE 45
+#define DEFAULT_RSSI_NORMALIZER_2_4_VALUE 20
 
 #define EXT_DISCONNECTION_NO_ACTION 0
 #define EXT_DISCONNECTION_DISCONNECT 1
@@ -2027,13 +2027,6 @@ int process_ext_scan_results(vap_svc_t *svc, void *arg)
             __func__, __LINE__, scan_list->external_ap.ssid,
             to_mac_str(scan_list->external_ap.bssid, bssid_str), scan_list->external_ap.rssi,
             scan_list->external_ap.freq);
-        if (scan_list->external_ap.rssi >= 0) {
-            wifi_util_error_print(WIFI_CTRL, "%s:%d: invalid rssi:%d from HAL for bssid:%s "
-                "freq:%d radio:%u band:%d snr:%d noise:%d - candidate still added to scan list\n",
-                __func__, __LINE__, scan_list->external_ap.rssi, bssid_str,
-                scan_list->external_ap.freq, results->radio_index, band,
-                scan_list->external_ap.snr, scan_list->external_ap.noise);
-        }
         tmp_bss++;
         scan_list++;
     }
