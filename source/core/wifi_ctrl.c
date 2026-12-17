@@ -1354,6 +1354,11 @@ void get_gas_init_frame_evt_params(uint8_t *frame, uint32_t len, frame_data_t *m
     const char dpp_oui[3] = {0x50, 0x6f, 0x9a};
     wifi_gasInitialRequestFrame_t *pgas_req = (wifi_gasInitialRequestFrame_t *)frame;
 
+    if (len < sizeof(*pgas_req)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: Invalid GAS initial request frame, length:%u\n", __func__, __LINE__, len);
+        return;
+    }
+
     adv_proto_elem = &pgas_req->proto_elem;
     adv_tuple = &adv_proto_elem->proto_tuple;
 
@@ -1392,10 +1397,16 @@ void get_gas_init_frame_evt_params(uint8_t *frame, uint32_t len, frame_data_t *m
         return;
     }
 
+    if (adv_proto_elem->len < offsetof(wifi_advertisementProtoTuple_t, len)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: Invalid GAS initial request frame, advertisement protocol element length:%u\n", __func__, __LINE__, adv_proto_elem->len);
+        return;
+    }
+
     switch (adv_tuple->adv_proto_id) {
 
         case wifi_adv_proto_id_vendor_specific:
-            if ((adv_tuple->len == sizeof(dpp_oui) + 2) && (memcmp(adv_tuple->oui, dpp_oui, sizeof(dpp_oui)) == 0) &&
+            if ((adv_proto_elem->len >= offsetof(wifi_advertisementProtoTuple_t, oui) + sizeof(dpp_oui) + 2) &&
+                    (adv_tuple->len == sizeof(dpp_oui) + 2) && (memcmp(adv_tuple->oui, dpp_oui, sizeof(dpp_oui)) == 0) &&
                     (*(adv_tuple->oui + sizeof(dpp_oui)) == DPP_OUI_TYPE) && (*(adv_tuple->oui + sizeof(dpp_oui) + 1) == DPP_CONFPROTO)) {
                 wifi_util_dbg_print(WIFI_CTRL,"%s:%d dpp gas initial req frame received callback, length:%d\n", __func__, __LINE__, query_len);
                 *evt_subtype = wifi_event_hal_dpp_config_req_frame;
@@ -1423,6 +1434,11 @@ void get_action_frame_evt_params(uint8_t *frame, uint32_t len, frame_data_t *mgm
 {
     unsigned char *public_action_data;
     wifi_publicActionFrameHdr_t *ppublic_hdr = (wifi_publicActionFrameHdr_t *)(frame + sizeof(struct ieee80211_frame)); // frame_control + duration + da + sa + bssid + seq
+
+    if (len < sizeof(struct ieee80211_frame) + sizeof(wifi_publicActionFrameHdr_t)) {
+        wifi_util_dbg_print(WIFI_CTRL, "%s:%d: Dropping short public action frame (len=%u)\n", __func__, __LINE__, len);
+        return;
+    }
 
     len -= sizeof(struct ieee80211_frame);
 
