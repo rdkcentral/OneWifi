@@ -4500,21 +4500,14 @@ webconfig_error_t webconfig_ctrl_apply(webconfig_subdoc_t *doc, webconfig_subdoc
         break;
 #ifdef EM_APP
         case webconfig_subdoc_type_em_config:
-            if (data->descriptor & webconfig_data_descriptor_encoded) {
-                if (ctrl->webconfig_state & radio_state_pending) {
-                    ctrl->webconfig_state &= ~radio_state_pending;
-                    ret = webconfig_bus_apply(ctrl, &data->u.encoded);
+            if (check_wifi_csa_sched_timeout_active_status(ctrl) == true) {
+                if (push_data_to_apply_pending_queue(data) != RETURN_OK) {
+                  return webconfig_error_apply;
                 }
             } else {
-                if (check_wifi_csa_sched_timeout_active_status(ctrl) == true) {
-                    if (push_data_to_apply_pending_queue(data) != RETURN_OK) {
-                        return webconfig_error_apply;
-                    }
-                } else {
-                    ctrl->webconfig_state |= radio_state_pending;
-                    webconfig_analytic_event_data_to_hal_apply(data);
-                    ret = webconfig_em_subdoc_config_apply(ctrl, &data->u.decoded);
-                }
+                ctrl->webconfig_state |= radio_state_pending;
+                webconfig_analytic_event_data_to_hal_apply(data);
+                ret = webconfig_em_subdoc_config_apply(ctrl, &data->u.decoded);
             }
             break;
 #endif
