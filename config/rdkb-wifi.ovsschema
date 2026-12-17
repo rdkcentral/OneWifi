@@ -1438,6 +1438,17 @@
             "max": 1
           }
         },
+        "mcs": {
+          "type": {
+            "key": {
+              "type": "integer",
+              "minInteger": -1,
+              "maxInteger": 15
+            },
+            "min": 0,
+            "max": 1
+          }
+        },
         "rts_threshold": {
           "type": {
             "key": {

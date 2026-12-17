@@ -2224,7 +2224,7 @@ Radio_GetParamIntValue
     if( AnscEqualString(ParamName, "MCS", TRUE))
     {
         /* collect value */
-        *pInt = rcfg->MCS; 
+        *pInt = pcfg->mcs;
         return TRUE;
     }
 
@@ -3523,7 +3523,21 @@ Radio_SetParamIntValue
     /* check the parameter name and set the corresponding value */
     if( AnscEqualString(ParamName, "MCS", TRUE))
     {
+        if (wifiRadioOperParam->mcs == iValue)
+        {
+            return TRUE;
+        }
+
+        if (iValue < -1 || iValue > 15)
+        {
+            wifi_util_error_print(WIFI_DMCLI, "%s:%d: Invalid MCS value %d\n", __func__, __LINE__, iValue);
+            return FALSE;
+        }
+
+        wifiRadioOperParam->mcs = iValue;
         rcfg->MCS = iValue;
+        is_radio_config_changed = TRUE;
+        wifi_util_dbg_print(WIFI_DMCLI,"%s:%d:mcs=%d RadioIndex=%d \n",__func__, __LINE__,wifiRadioOperParam->mcs, instance_number );
         return TRUE;
     }
 

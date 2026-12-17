@@ -801,7 +801,7 @@ bool radio_get_param_int_value(void *obj_ins_context, char *param_name, int *out
     DM_CHECK_NULL_WITH_RC(dm_radio_default, false);
 
     if (STR_CMP(param_name, "MCS")) {
-        *output_value = dm_radio_default->MCS;
+        *output_value = pcfg->mcs;
     } else if (STR_CMP(param_name, "TransmitPower")) {
         wifi_util_dbg_print(WIFI_DMCLI, "%s:%d: tx_power:%d\n", __func__, __LINE__,
             pcfg->transmitPower);
@@ -1170,7 +1170,19 @@ bool radio_set_param_int_value(void *obj_ins_context, char *param_name, int outp
     DM_CHECK_NULL_WITH_RC(dm_radio_default, false);
 
     if (STR_CMP(param_name, "MCS")) {
+        if (dm_radio_param->mcs == output_value) {
+            return true;
+        }
+        if (output_value < -1 || output_value > 15) {
+            wifi_util_error_print(WIFI_DMCLI, "%s:%d: Invalid MCS value %d\n", __func__, __LINE__,
+                output_value);
+            return false;
+        }
+        dm_radio_param->mcs = output_value;
         dm_radio_default->MCS = output_value;
+        is_radio_config_changed = true;
+        wifi_util_dbg_print(WIFI_DMCLI, "%s:%d:mcs=%d radio_index=%d\n", __func__,
+            __LINE__, dm_radio_param->mcs, radio_index);
     } else if (STR_CMP(param_name, "TransmitPower")) {
         if (dm_radio_param->transmitPower == (uint32_t)output_value) {
             return true;

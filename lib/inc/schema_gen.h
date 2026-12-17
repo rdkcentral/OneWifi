@@ -1579,6 +1579,7 @@
         PJS_OVS_INT(fragmentation_threshold) \
         PJS_OVS_INT(guard_interval) \
         PJS_OVS_INT(transmit_power) \
+        PJS_OVS_INT(mcs) \
         PJS_OVS_INT(rts_threshold) \
         PJS_OVS_INT(factory_reset_ssid) \
         PJS_OVS_INT(radio_stats_measuring_rate) \
@@ -3326,6 +3327,7 @@
     COLUMN(fragmentation_threshold) \
     COLUMN(guard_interval) \
     COLUMN(transmit_power) \
+    COLUMN(mcs) \
     COLUMN(rts_threshold) \
     COLUMN(factory_reset_ssid) \
     COLUMN(radio_stats_measuring_rate) \
@@ -4653,6 +4655,7 @@
 #define SCHEMA__Wifi_Radio_Config__fragmentation_threshold "fragmentation_threshold"
 #define SCHEMA__Wifi_Radio_Config__guard_interval "guard_interval"
 #define SCHEMA__Wifi_Radio_Config__transmit_power "transmit_power"
+#define SCHEMA__Wifi_Radio_Config__mcs "mcs"
 #define SCHEMA__Wifi_Radio_Config__rts_threshold "rts_threshold"
 #define SCHEMA__Wifi_Radio_Config__factory_reset_ssid "factory_reset_ssid"
 #define SCHEMA__Wifi_Radio_Config__radio_stats_measuring_rate "radio_stats_measuring_rate"
