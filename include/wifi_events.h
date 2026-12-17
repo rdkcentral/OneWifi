@@ -86,6 +86,9 @@ typedef enum {
     wifi_event_webconfig_br_report,
     wifi_event_webconfig_set_ignite_data,
     wifi_event_webconfig_set_data_nasta,
+    wifi_event_webconfig_repurposed_vap_request,
+    wifi_event_webconfig_repurposed_vap_force_apply,
+    wifi_event_webconfig_repurposed_vap_security,
     wifi_event_webconfig_max,
 
     // HAL events

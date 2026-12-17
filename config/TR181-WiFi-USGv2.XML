@@ -418,6 +418,36 @@
 			</parameters>
         </object>
         <object>
+            <name>Repurposed2GVap</name>
+            <objectType>object</objectType>
+            <functions>
+                <func_GetParamBoolValue>Repurposed2GVap_GetParamBoolValue</func_GetParamBoolValue>
+                <func_GetParamStringValue>Repurposed2GVap_GetParamStringValue</func_GetParamStringValue>
+                <func_SetParamBoolValue>Repurposed2GVap_SetParamBoolValue</func_SetParamBoolValue>
+                <func_SetParamStringValue>Repurposed2GVap_SetParamStringValue</func_SetParamStringValue>
+            </functions>
+            <parameters>
+                <parameter>
+                    <name>Enable</name>
+                    <type>boolean</type>
+                    <syntax>bool</syntax>
+                    <writable>true</writable>
+                </parameter>
+                <parameter>
+                    <name>Status</name>
+                    <type>boolean</type>
+                    <syntax>bool</syntax>
+                    <writable>false</writable>
+                </parameter>
+                <parameter>
+                    <name>SubdocData</name>
+                    <type>string</type>
+                    <syntax>string</syntax>
+                    <writable>true</writable>
+                </parameter>
+            </parameters>
+        </object>
+        <object>
             <name>X_RDKCENTRAL-COM_GASConfig</name>
             <objectType>dynamicTable</objectType>
             <maxInstance>256</maxInstance>
