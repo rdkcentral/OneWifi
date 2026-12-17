@@ -175,6 +175,7 @@ uint32_t convert_buffer_to_raw_data(uint8_t *p_cur_data, he_bus_raw_data_t *p_da
         return 0;
     }
     uint32_t l_data_len = 0;
+    uint32_t value_len;
 
     if (remaining < sizeof(p_data->data_type) + sizeof(p_data->raw_data_len)) {
         he_bus_core_error_print("%s:%d Insufficient data\r\n", __func__, __LINE__);
@@ -190,6 +191,15 @@ uint32_t convert_buffer_to_raw_data(uint8_t *p_cur_data, he_bus_raw_data_t *p_da
     p_cur_data += sizeof(p_data->raw_data_len);
     l_data_len += sizeof(p_data->raw_data_len);
     remaining -= sizeof(p_data->raw_data_len);
+
+    if (!he_bus_scalar_len(p_data->data_type, &value_len)) {
+        value_len = p_data->raw_data_len;
+    }
+    if (remaining < value_len) {
+        he_bus_core_error_print("%s:%d Insufficient data: value type:0x%x len:%u, remaining:%u\r\n",
+            __func__, __LINE__, p_data->data_type, value_len, remaining);
+        return 0;
+    }
 
     if (p_data->data_type == he_bus_data_type_boolean) {
         memcpy(&p_data->raw_data.b, p_cur_data, sizeof(p_data->raw_data.b));
@@ -236,7 +246,7 @@ uint32_t convert_buffer_to_raw_data(uint8_t *p_cur_data, he_bus_raw_data_t *p_da
         p_cur_data += sizeof(p_data->raw_data.u64);
         l_data_len += sizeof(p_data->raw_data.u64);
     } else if (p_data->data_type == he_bus_data_type_single) {
-        memcpy(&p_data->raw_data.f32, p_cur_data, sizeof(p_data->raw_data.f64));
+        memcpy(&p_data->raw_data.f32, p_cur_data, sizeof(p_data->raw_data.f32));
         p_cur_data += sizeof(p_data->raw_data.f32);
         l_data_len += sizeof(p_data->raw_data.f32);
     } else if (p_data->data_type == he_bus_data_type_double) {
@@ -343,6 +353,8 @@ uint32_t convert_buffer_to_bus_data_object(he_bus_data_object_t *p_obj_data, uin
     memcpy(&p_obj_data->status, tmp, sizeof(p_obj_data->status));
     tmp += sizeof(p_obj_data->status);
     obj_data_len += sizeof(p_obj_data->status);
+    remaining -= sizeof(p_obj_data->msg_sub_type) + sizeof(p_obj_data->is_data_set) +
+        sizeof(p_obj_data->status);
 
     raw_data_len = convert_buffer_to_raw_data(tmp, &p_obj_data->data, remaining);
     if (raw_data_len == 0) {
