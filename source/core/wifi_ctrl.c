@@ -28,12 +28,14 @@
 #include "wifi_monitor.h"
 #include "scheduler.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <pthread.h>
 #include "ieee80211.h"
 #include "misc.h"
 #include "util.h"
 #define ONEWIFI_FR_FLAG  "/nvram/wifi/onewifi_factory_reset_flag"
+#define WIFI_INIT_DATA_READY_FILE "/tmp/wifi_init_data_ready"
 #include "run_qmgr.h"
 #define EASYMESH_OFF_FLAG "/nvram/rdkb_user_easymesh_off"
 
@@ -62,9 +64,13 @@ static int run_greylist_event(void *arg);
 static int run_analytics_event(void* arg);
 
 static int switch_dfs_channel(void *arg);
+static void update_wifi_init_data_ready_file(wifi_ctrl_t *ctrl);
+static void remove_wifi_init_data_ready_file(void);
 void start_wifi_sched_timer(unsigned int, struct wifi_ctrl *ctrl, wifi_scheduler_type_t type);
 void deinit_wifi_ctrl(wifi_ctrl_t *ctrl)
 {
+    remove_wifi_init_data_ready_file();
+
     if(ctrl->vif_apply_pending_queue != NULL) {
         queue_destroy(ctrl->vif_apply_pending_queue);
     }
@@ -907,7 +913,8 @@ int start_wifi_services(void)
         wifi_util_info_print(WIFI_CTRL, "%s:%d start em_mode\n",__func__, __LINE__);
         for (unsigned int radio_index = 0; radio_index < getNumberRadios(); radio_index++) {
             start_radios(rdk_dev_mode_type_gw, radio_index);
-            start_extender_vaps(radio_index);
+            if (is_sta_enabled())
+                start_extender_vaps(radio_index);
         }
     } else if (ctrl->network_mode == rdk_dev_mode_type_em_colocated_node) {
         wifi_util_info_print(WIFI_CTRL, "%s:%d start em_colocated mode\n",__func__, __LINE__);
@@ -1469,6 +1476,7 @@ int init_wifi_ctrl(wifi_ctrl_t *ctrl)
     unsigned int i;
     pthread_condattr_t cond_attr;
 
+    remove_wifi_init_data_ready_file();
     ctrl->db_consolidated = (0 == access("/tmp/db_consolidated", F_OK));
 
     //Initialize Webconfig Framework
@@ -2026,6 +2034,8 @@ int start_wifi_ctrl(wifi_ctrl_t *ctrl)
     init_wifi_mld_groups();
 #endif
 
+    init_repurposed_vap_config();
+
     start_wifi_services();
 
     ctrl->webconfig_state = ctrl_webconfig_state_vap_all_cfg_rsp_pending;
@@ -2075,9 +2085,13 @@ int start_wifi_ctrl(wifi_ctrl_t *ctrl)
     webconfig_send_full_associate_status(ctrl);
     ctrl->exit_ctrl = false;
     ctrl->ctrl_initialized = true;
+
+    wifi_util_info_print(WIFI_CTRL, "%s:%d: ctrl_initialized set true\n", __func__, __LINE__);
+    update_wifi_init_data_ready_file(ctrl);
     init_ignite_function();
     register_endpoint_components(ctrl);
     ctrl_queue_loop(ctrl);
+    remove_wifi_init_data_ready_file();
 
 #ifdef ONEWIFI_ANALYTICS_APP_SUPPORT
     apps_mgr_analytics_event(&ctrl->apps_mgr, wifi_event_type_exec, wifi_event_exec_stop, NULL);
@@ -2116,6 +2130,44 @@ bool check_wifi_radio_sched_timeout_active_status(wifi_ctrl_t *l_ctrl)
     }
 
     return false;
+}
+
+static void update_wifi_init_data_ready_file(wifi_ctrl_t *ctrl)
+{
+    unsigned int index;
+    int fd;
+
+    if (ctrl == NULL || !ctrl->ctrl_initialized) {
+        return;
+    }
+
+    for (index = 0; index < getNumberRadios(); index++) {
+        if (ctrl->acs_pending[index] ||
+            ctrl->wifi_sched_id.wifi_radio_sched_handler_id[index] != 0) {
+            return;
+        }
+    }
+
+    fd = open(WIFI_INIT_DATA_READY_FILE, O_CREAT | O_EXCL | O_WRONLY, 0644);
+    if (fd < 0) {
+        if (errno != EEXIST) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: failed to create %s errno:%d\n",
+                __func__, __LINE__, WIFI_INIT_DATA_READY_FILE, errno);
+        }
+        return;
+    }
+
+    close(fd);
+    wifi_util_info_print(WIFI_CTRL, "%s:%d: created %s\n", __func__, __LINE__,
+        WIFI_INIT_DATA_READY_FILE);
+}
+
+static void remove_wifi_init_data_ready_file(void)
+{
+    if (unlink(WIFI_INIT_DATA_READY_FILE) != 0 && errno != ENOENT) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d: failed to remove %s errno:%d\n",
+            __func__, __LINE__, WIFI_INIT_DATA_READY_FILE, errno);
+    }
 }
 
 bool check_wifi_csa_sched_timeout_active_status_of_radio_index(wifi_ctrl_t *l_ctrl, int radio_index)
@@ -2242,6 +2294,7 @@ int wifi_sched_timeout(void *arg)
         l_ctrl->acs_pending[args->index] = false; // Clearing acs_pending flag
     }
 
+    update_wifi_init_data_ready_file(l_ctrl);
     free(args);
     return TIMER_TASK_COMPLETE;
 }
@@ -2397,6 +2450,8 @@ void stop_wifi_sched_timer(unsigned int index, wifi_ctrl_t *l_ctrl, wifi_schedul
             l_ctrl->acs_pending[handler_index] = false; // Clearing acs_pending flag
         }
     }
+
+    update_wifi_init_data_ready_file(l_ctrl);
 }
 
 #if defined(FEATURE_SUPPORT_ACL_SELFHEAL)
@@ -2918,6 +2973,9 @@ bool get_wifi_public_vap_enable_status(void)
         }
 
         for (j = 0; j < vap_map->num_vaps; j++) {
+            if (isVapRepurposed(vap_map->vap_array[j].vap_index)) {
+                continue;
+            }
             if ((isVapHotspotOpen(vap_map->vap_array[j].vap_index) == TRUE)
                 || (isVapHotspotSecure(vap_map->vap_array[j].vap_index) == TRUE)) {
 
@@ -3030,6 +3088,10 @@ wei_rfc_dml_parameters_t *get_ctrl_wei_rfc_parameters(void)
 wifi_rfc_dml_parameters_t *get_ctrl_rfc_parameters(void)
 {
     wifi_mgr_t *g_wifi_mgr = get_wifimgr_obj();
+    g_wifi_mgr->ctrl.rfc_params.repurposed_vap_enable =
+        g_wifi_mgr->rfc_dml_parameters.repurposed_vap_enable;
+    g_wifi_mgr->ctrl.rfc_params.repurposed_vap_security_mode =
+        g_wifi_mgr->rfc_dml_parameters.repurposed_vap_security_mode;
     g_wifi_mgr->ctrl.rfc_params.wifipasspoint_rfc =
         g_wifi_mgr->rfc_dml_parameters.wifipasspoint_rfc;
     g_wifi_mgr->ctrl.rfc_params.wifiinterworking_rfc =
@@ -3387,6 +3449,36 @@ UINT getApFromRadioIndex(UINT radioIndex, char* vap_prefix)
     return 0;
 }
 
+int getRepurposeTargetVapIndex(void)
+{
+    return convert_vap_name_to_index(&(get_wifimgr_obj())->hal_cap.wifi_prop,
+        VAP_PREFIX_HOTSPOT_SECURE "_2g");
+}
+
+bool isVapRepurposeTarget(unsigned int vap_index)
+{
+    int target = getRepurposeTargetVapIndex();
+
+    return (target >= 0) && (vap_index == (unsigned int)target);
+}
+
+bool isVapRepurposed(unsigned int vap_index)
+{
+    wifi_vap_info_t *vap;
+
+    if (!isVapRepurposeTarget(vap_index)) {
+        return false;
+    }
+    vap = get_wifidb_vap_parameters(vap_index);
+    return (vap != NULL) &&
+        (strcmp(vap->repurposed_vap_name, WIFI_REPURPOSED_PRIVATE_2G_NAME) == 0);
+}
+
+bool isVapPrivateNetwork(unsigned int vap_index)
+{
+    return isVapPrivate(vap_index) || isVapRepurposed(vap_index);
+}
+
 BOOL isVapPrivate(UINT apIndex)
 {
     return is_vap_private(&(get_wifimgr_obj())->hal_cap.wifi_prop, apIndex);
@@ -3555,6 +3647,11 @@ void update_mlo_rfc_enable(bool init)
     if (wifi_mgr == NULL) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d: Failed to get wifi_mgr object\n", __FUNCTION__,
             __LINE__);
+        return;
+    }
+
+    /* PODs do not expose the gateway MLO reporting parameters. */
+    if (is_devtype_pod()) {
         return;
     }
 

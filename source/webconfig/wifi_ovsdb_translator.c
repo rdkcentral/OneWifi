@@ -1172,6 +1172,13 @@ webconfig_error_t webconfig_ovsdb_encode(webconfig_t *config,
 
     webconfig_ovsdb_data.u.decoded.external_protos = (webconfig_external_ovsdb_t *)data;
     webconfig_ovsdb_data.descriptor = webconfig_data_descriptor_translate_from_ovsdb;
+    if (webconfig_ovsdb_data.u.decoded.repurposed_vap != webconfig_repurposed_vap_unchanged) {
+        wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d: %s request of a decoded private subdoc not "
+            "sent by OVSM (subdoc type %d)\n", __func__, __LINE__,
+            (webconfig_ovsdb_data.u.decoded.repurposed_vap == webconfig_repurposed_vap_enable) ?
+                "enable" : "disable", type);
+    }
+    webconfig_ovsdb_data.u.decoded.repurposed_vap = webconfig_repurposed_vap_unchanged;
     debug_external_protos(&webconfig_ovsdb_data, __func__, __LINE__);
 
     rdk_wifi_radio_state = calloc(MAX_NUM_RADIOS, sizeof(rdk_wifi_radio_t));
