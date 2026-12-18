@@ -469,7 +469,7 @@ int he_bus_all_objs_retain(he_bus_data_object_t *p_obj)
     return he_bus_error_success;
 }
 
-he_bus_error_t convert_buffer_to_bus_raw_msg_data(he_bus_raw_data_msg_t *raw_data,
+static he_bus_error_t parse_bus_raw_msg_data(he_bus_raw_data_msg_t *raw_data,
     he_bus_stretch_buff_t *input_data)
 {
     uint8_t *tmp = input_data->buff;
@@ -574,6 +574,29 @@ he_bus_error_t convert_buffer_to_bus_raw_msg_data(he_bus_raw_data_msg_t *raw_dat
         buff_len, raw_data->total_raw_msg_len);
 
     return he_bus_error_success;
+}
+
+/*
+ * A message that does not parse is cleared, so that no caller hands its
+ * objects to a handler: an object can stop in the middle, with a value
+ * type and length but no value.
+ */
+he_bus_error_t convert_buffer_to_bus_raw_msg_data(he_bus_raw_data_msg_t *raw_data,
+    he_bus_stretch_buff_t *input_data)
+{
+    he_bus_error_t ret;
+
+    if (raw_data == NULL || input_data == NULL) {
+        he_bus_core_error_print("%s:%d Invalid input param\r\n", __func__, __LINE__);
+        return he_bus_error_invalid_input;
+    }
+
+    ret = parse_bus_raw_msg_data(raw_data, input_data);
+    if (ret != he_bus_error_success) {
+        free_bus_msg_obj_data(&raw_data->data_obj);
+        memset(raw_data, 0, sizeof(*raw_data));
+    }
+    return ret;
 }
 
 uint32_t set_bus_object_payload_data(he_bus_raw_data_t *src_data, he_bus_raw_data_t *dest_data)
@@ -1128,7 +1151,10 @@ he_bus_error_t decode_and_handle_data(he_bus_handle_t handle, int fd,
     he_bus_error_t ret = he_bus_error_success;
     he_bus_raw_data_msg_t recv_data = { 0 };
 
-    convert_buffer_to_bus_raw_msg_data(&recv_data, raw_buff);
+    ret = convert_buffer_to_bus_raw_msg_data(&recv_data, raw_buff);
+    if (ret != he_bus_error_success) {
+        return ret;
+    }
     ret = handle_bus_msg_data(handle, fd, &recv_data, p_res_data);
 
     free_bus_msg_obj_data(&recv_data.data_obj);
