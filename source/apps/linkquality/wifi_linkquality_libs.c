@@ -141,9 +141,9 @@ static int process_lq_stats_rpi(stats_arg_t *stats, int len)
 static int process_lq_stats_impl(stats_arg_t *stats, int len)
 {
     /* Maximum clients per IPC datagram.  Keeps individual datagrams small
-     * (~19 KB) so the kernel socket buffer can hold multiple in-flight
+     * (~38 KB) so the kernel socket buffer can hold multiple in-flight
      * without hitting EAGAIN when 50+ clients are connected. */
-#define LQ_IPC_BATCH_SIZE 16
+#define LQ_IPC_BATCH_SIZE 32
 
     for (int i = 0; i < len; i++) {
         wifi_util_dbg_print(WIFI_APPS,
