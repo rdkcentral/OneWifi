@@ -257,6 +257,22 @@ void *hash_map_remove(hash_map_t *map, const char *key)
     return data;
 }
 
+/*
+ * map->itr is one position for all walks of a map, and threads walk the
+ * same map without a lock. Each access to it is atomic and reads it once:
+ * when another thread moves it, hash_map_get_next() finds the element by
+ * its value instead.
+ */
+static element_t *hash_map_itr_get(hash_map_t *map)
+{
+    return __atomic_load_n(&map->itr, __ATOMIC_RELAXED);
+}
+
+static void hash_map_itr_set(hash_map_t *map, element_t *e)
+{
+    __atomic_store_n(&map->itr, e, __ATOMIC_RELAXED);
+}
+
 void     *hash_map_get_first    (hash_map_t *map)
 {
     hash_element_t *he;
@@ -264,13 +280,13 @@ void     *hash_map_get_first    (hash_map_t *map)
     if (map == NULL) {
         return NULL;
     }
-    map->itr = NULL;
+    hash_map_itr_set(map, NULL);
 
     e = map->queue->head;
     if (e == NULL) {
         return NULL;
     }
-    map->itr = e;
+    hash_map_itr_set(map, e);
     he = (hash_element_t *) e->data;
     if(he == NULL) {
         return NULL;
@@ -286,15 +302,17 @@ void     *hash_map_get_next    (hash_map_t *map, void *data)
     if (map == NULL) {
         return NULL;
     }
-    if (map->itr != NULL) {
-        if (map->itr->data != NULL) {
-            he = (hash_element_t *) map->itr->data;
+    e = hash_map_itr_get(map);
+    if (e != NULL) {
+        if (e->data != NULL) {
+            he = (hash_element_t *) e->data;
             if (he->data == data) {
-                map->itr = map->itr->next;
-                if (map->itr == NULL) {
+                e = e->next;
+                hash_map_itr_set(map, e);
+                if (e == NULL) {
                     return NULL;
                 } else {
-                    he = (hash_element_t *) map->itr->data;
+                    he = (hash_element_t *) e->data;
                     if (he == NULL) {
                         return NULL;
                     }
@@ -312,11 +330,12 @@ void     *hash_map_get_next    (hash_map_t *map, void *data)
         if (e->data != NULL) {
             he = (hash_element_t *) e->data;
             if (he->data == data) {
-                map->itr = e->next;
-                if (map->itr == NULL) {
+                e = e->next;
+                hash_map_itr_set(map, e);
+                if (e == NULL) {
                     return NULL;
                 } else {
-                    he = (hash_element_t *) map->itr->data;
+                    he = (hash_element_t *) e->data;
                     if (he == NULL) {
                         return NULL;
                     }
