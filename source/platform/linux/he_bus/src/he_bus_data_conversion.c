@@ -27,6 +27,67 @@
         return he_bus_error_invalid_input;                                           \
     }
 
+/* The size of a scalar value on the wire, from its type. Returns false for strings and bytes */
+static bool he_bus_scalar_len(he_bus_data_type_t data_type, uint32_t *len)
+{
+    he_bus_raw_data_format_t v;
+
+    switch (data_type) {
+    case he_bus_data_type_boolean:
+        *len = sizeof(v.b);
+        return true;
+    case he_bus_data_type_char:
+        *len = sizeof(v.c);
+        return true;
+    case he_bus_data_type_byte:
+        *len = sizeof(v.u);
+        return true;
+    case he_bus_data_type_int8:
+        *len = sizeof(v.i8);
+        return true;
+    case he_bus_data_type_uint8:
+        *len = sizeof(v.u8);
+        return true;
+    case he_bus_data_type_int16:
+        *len = sizeof(v.i16);
+        return true;
+    case he_bus_data_type_uint16:
+        *len = sizeof(v.u16);
+        return true;
+    case he_bus_data_type_int32:
+        *len = sizeof(v.i32);
+        return true;
+    case he_bus_data_type_uint32:
+        *len = sizeof(v.u32);
+        return true;
+    case he_bus_data_type_int64:
+        *len = sizeof(v.i64);
+        return true;
+    case he_bus_data_type_uint64:
+        *len = sizeof(v.u64);
+        return true;
+    case he_bus_data_type_single:
+        *len = sizeof(v.f32);
+        return true;
+    case he_bus_data_type_double:
+        *len = sizeof(v.f64);
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* The bytes convert_he_bus_raw_data_to_buffer() writes for a value */
+static uint32_t he_bus_raw_data_value_len(const he_bus_raw_data_t *p_data)
+{
+    uint32_t len;
+
+    if (he_bus_scalar_len(p_data->data_type, &len)) {
+        return len;
+    }
+    return p_data->raw_data.bytes != NULL ? p_data->raw_data_len : 0;
+}
+
 uint32_t convert_he_bus_raw_data_to_buffer(he_bus_raw_data_t *p_data, uint8_t *p_cur_data)
 {
     if (p_data == NULL || p_cur_data == NULL) {
@@ -89,7 +150,7 @@ uint32_t convert_he_bus_raw_data_to_buffer(he_bus_raw_data_t *p_data, uint8_t *p
         p_cur_data += sizeof(p_data->raw_data.u64);
         l_data_len += sizeof(p_data->raw_data.u64);
     } else if (p_data->data_type == he_bus_data_type_single) {
-        memcpy(p_cur_data, &p_data->raw_data.f32, sizeof(p_data->raw_data.f64));
+        memcpy(p_cur_data, &p_data->raw_data.f32, sizeof(p_data->raw_data.f32));
         p_cur_data += sizeof(p_data->raw_data.f32);
         l_data_len += sizeof(p_data->raw_data.f32);
     } else if (p_data->data_type == he_bus_data_type_double) {
@@ -114,6 +175,7 @@ uint32_t convert_buffer_to_raw_data(uint8_t *p_cur_data, he_bus_raw_data_t *p_da
         return 0;
     }
     uint32_t l_data_len = 0;
+    uint32_t value_len;
 
     if (remaining < sizeof(p_data->data_type) + sizeof(p_data->raw_data_len)) {
         he_bus_core_error_print("%s:%d Insufficient data\r\n", __func__, __LINE__);
@@ -129,6 +191,15 @@ uint32_t convert_buffer_to_raw_data(uint8_t *p_cur_data, he_bus_raw_data_t *p_da
     p_cur_data += sizeof(p_data->raw_data_len);
     l_data_len += sizeof(p_data->raw_data_len);
     remaining -= sizeof(p_data->raw_data_len);
+
+    if (!he_bus_scalar_len(p_data->data_type, &value_len)) {
+        value_len = p_data->raw_data_len;
+    }
+    if (remaining < value_len) {
+        he_bus_core_error_print("%s:%d Insufficient data: value type:0x%x len:%u, remaining:%u\r\n",
+            __func__, __LINE__, p_data->data_type, value_len, remaining);
+        return 0;
+    }
 
     if (p_data->data_type == he_bus_data_type_boolean) {
         memcpy(&p_data->raw_data.b, p_cur_data, sizeof(p_data->raw_data.b));
@@ -175,7 +246,7 @@ uint32_t convert_buffer_to_raw_data(uint8_t *p_cur_data, he_bus_raw_data_t *p_da
         p_cur_data += sizeof(p_data->raw_data.u64);
         l_data_len += sizeof(p_data->raw_data.u64);
     } else if (p_data->data_type == he_bus_data_type_single) {
-        memcpy(&p_data->raw_data.f32, p_cur_data, sizeof(p_data->raw_data.f64));
+        memcpy(&p_data->raw_data.f32, p_cur_data, sizeof(p_data->raw_data.f32));
         p_cur_data += sizeof(p_data->raw_data.f32);
         l_data_len += sizeof(p_data->raw_data.f32);
     } else if (p_data->data_type == he_bus_data_type_double) {
@@ -282,6 +353,8 @@ uint32_t convert_buffer_to_bus_data_object(he_bus_data_object_t *p_obj_data, uin
     memcpy(&p_obj_data->status, tmp, sizeof(p_obj_data->status));
     tmp += sizeof(p_obj_data->status);
     obj_data_len += sizeof(p_obj_data->status);
+    remaining -= sizeof(p_obj_data->msg_sub_type) + sizeof(p_obj_data->is_data_set) +
+        sizeof(p_obj_data->status);
 
     raw_data_len = convert_buffer_to_raw_data(tmp, &p_obj_data->data, remaining);
     if (raw_data_len == 0) {
@@ -396,7 +469,7 @@ int he_bus_all_objs_retain(he_bus_data_object_t *p_obj)
     return he_bus_error_success;
 }
 
-he_bus_error_t convert_buffer_to_bus_raw_msg_data(he_bus_raw_data_msg_t *raw_data,
+static he_bus_error_t parse_bus_raw_msg_data(he_bus_raw_data_msg_t *raw_data,
     he_bus_stretch_buff_t *input_data)
 {
     uint8_t *tmp = input_data->buff;
@@ -503,6 +576,29 @@ he_bus_error_t convert_buffer_to_bus_raw_msg_data(he_bus_raw_data_msg_t *raw_dat
     return he_bus_error_success;
 }
 
+/*
+ * A message that does not parse is cleared, so that no caller hands its
+ * objects to a handler: an object can stop in the middle, with a value
+ * type and length but no value.
+ */
+he_bus_error_t convert_buffer_to_bus_raw_msg_data(he_bus_raw_data_msg_t *raw_data,
+    he_bus_stretch_buff_t *input_data)
+{
+    he_bus_error_t ret;
+
+    if (raw_data == NULL || input_data == NULL) {
+        he_bus_core_error_print("%s:%d Invalid input param\r\n", __func__, __LINE__);
+        return he_bus_error_invalid_input;
+    }
+
+    ret = parse_bus_raw_msg_data(raw_data, input_data);
+    if (ret != he_bus_error_success) {
+        free_bus_msg_obj_data(&raw_data->data_obj);
+        memset(raw_data, 0, sizeof(*raw_data));
+    }
+    return ret;
+}
+
 uint32_t set_bus_object_payload_data(he_bus_raw_data_t *src_data, he_bus_raw_data_t *dest_data)
 {
     uint32_t total_payload_data = 0;
@@ -511,7 +607,7 @@ uint32_t set_bus_object_payload_data(he_bus_raw_data_t *src_data, he_bus_raw_dat
         src_data->data_type = dest_data->data_type;
         total_payload_data += sizeof(dest_data->data_type);
         src_data->raw_data = dest_data->raw_data;
-        total_payload_data += dest_data->raw_data_len;
+        total_payload_data += he_bus_raw_data_value_len(dest_data);
         src_data->raw_data_len = dest_data->raw_data_len;
         total_payload_data += sizeof(dest_data->raw_data_len);
     }
@@ -1055,7 +1151,10 @@ he_bus_error_t decode_and_handle_data(he_bus_handle_t handle, int fd,
     he_bus_error_t ret = he_bus_error_success;
     he_bus_raw_data_msg_t recv_data = { 0 };
 
-    convert_buffer_to_bus_raw_msg_data(&recv_data, raw_buff);
+    ret = convert_buffer_to_bus_raw_msg_data(&recv_data, raw_buff);
+    if (ret != he_bus_error_success) {
+        return ret;
+    }
     ret = handle_bus_msg_data(handle, fd, &recv_data, p_res_data);
 
     free_bus_msg_obj_data(&recv_data.data_obj);
