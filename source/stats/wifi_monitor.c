@@ -4722,6 +4722,10 @@ ie_parse_rsn(const uint8_t *ie, size_t len, assoc_dev_data_t *data)
     unsigned int i, left, cnt;
     struct rsn_data *rd = (struct rsn_data *)ie;
 
+    if (len < sizeof(rd->ver)) {
+        wifi_util_error_print(WIFI_MON, "%s:%d RSN IE is too short [%zu] for the version\n", __func__, __LINE__, len);
+        return;
+    }
     if (WPA_GET_LE16(rd->ver) != 1) {
         wifi_util_error_print(WIFI_MON, "%s:%d Unkown RSN IE version [%d]\n", __func__, __LINE__, WPA_GET_LE16(rd->ver));
         return;
