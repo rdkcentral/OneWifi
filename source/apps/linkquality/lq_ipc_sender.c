@@ -102,7 +102,7 @@ static void lq_ipc_log_stats_entries(uint32_t msg_type, const void *entries,
         }
 	/* AUTH-ASSOC-CODE trace: reason/status codes forwarded onewifi -> WEI */
 	if (msg_type == LQ_IPC_MSG_CAFFINITY_EVENT) {
-            wifi_util_info_print(WIFI_APPS,
+            wifi_util_dbg_print(WIFI_APPS,
                 "AUTH-ASSOC-CODE [IPC-SEND] MAC=%s event=%d status_code=%u vap=%u radio=%u\n",
                 s[i].mac_str, s[i].event, s[i].status_code, s[i].vap_index, s[i].radio_index);
         }
@@ -159,7 +159,6 @@ int lq_ipc_send(uint32_t msg_type, const void *entries,
         return -1;
     }
 
-    /* Filter: only forward events for private VAPs (private_ssid*) */
     if (msg_type !=  LQ_IPC_MSG_REGISTER_STA && msg_type !=  LQ_IPC_MSG_UNREGISTER_STA 
      && msg_type !=  LQ_IPC_MSG_REINIT_METRICS ) {
         if (entry_size == sizeof(stats_arg_t) && count > 0 ) {
@@ -167,7 +166,7 @@ int lq_ipc_send(uint32_t msg_type, const void *entries,
             if (mgr != NULL) {
                 const stats_arg_t *s = (const stats_arg_t *)entries;
                 for (uint32_t i = 0; i < count; i++) {
-                    if ((is_vap_private(&mgr->hal_cap.wifi_prop, s[i].vap_index) != TRUE) &&
+                    if (!isVapPrivateNetwork(s[i].vap_index) &&
                       (is_vap_mesh_sta(&mgr->hal_cap.wifi_prop, s[i].vap_index) != TRUE)   ) {
                         wifi_util_dbg_print(WIFI_APPS,
                             "%s:%d [IPC-SEND] dropping %s: vap_index=%u is not a private/station VAP\n",

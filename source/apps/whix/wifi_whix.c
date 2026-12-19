@@ -107,7 +107,22 @@ static whix_data_t *get_whix_data()
     return &wifi_app->data.u.whix;
 }
 
-static inline char *to_sta_key    (mac_addr_t mac, sta_key_t key)
+#define STA_VAP_KEY_LEN    STA_KEY_LEN+3
+typedef char sta_vap_key_t[STA_VAP_KEY_LEN];
+
+static inline char *to_sta_vap_key(mac_addr_t mac, sta_vap_key_t key, unsigned vap_index)
+{
+    if (vap_index >= MAX_VAP) {
+        wifi_util_error_print(WIFI_APPS, "%s:%d Invalid vapIndex:%u sta_vap_key might be truncated\n",
+            __func__, __LINE__, vap_index);
+    }
+
+    snprintf(key, STA_VAP_KEY_LEN, "%02x:%02x:%02x:%02x:%02x:%02x_%02u",
+            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], vap_index);
+    return (char *)key;
+}
+
+static inline char *to_sta_key(mac_addr_t mac, sta_vap_key_t key)
 {
     snprintf(key, STA_KEY_LEN, "%02x:%02x:%02x:%02x:%02x:%02x",
             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -378,8 +393,7 @@ int whix_upload_ap_telemetry_pmf()
     for(i = 0; i < (int)getTotalNumberVAPs(); i++)
     {
         vap_index = VAP_INDEX(mgr->hal_cap, i);
-        if (isVapPrivate(vap_index))
-        {
+        if (isVapPrivateNetwork(vap_index)) {
             wifi_vap_security_t *vapSecurity = (wifi_vap_security_t *)Get_wifi_object_bss_security_parameter(vap_index);
             if (vapSecurity != NULL) {
 
@@ -583,7 +597,7 @@ int upload_client_debug_stats_whix(int vap_index)
     vap_status = vap_info->u.bss_info.enabled;
 
     if (vap_status) {
-        if (isVapPrivate(vap_index)) {
+        if (isVapPrivateNetwork(vap_index)) {
             upload_client_debug_stats_chan_stats(vap_index);
             upload_client_debug_stats_transmit_power_stats(vap_index);
             upload_client_debug_stats_acs_stats(vap_index);
@@ -687,6 +701,8 @@ static void get_device_flag(char flag[], int size, char *list_name)
 {
     int ret = RETURN_ERR;
     char buf[MAX_BUF_SIZE] = {0};
+    int target;
+    unsigned int private_index;
 
     ret = get_device_config_list(buf, MAX_BUF_SIZE, list_name);
     wifi_util_dbg_print(WIFI_APPS, "\n %s line %d get_device_config_list for %s is %s\n",__func__, __LINE__,list_name, buf);
@@ -715,12 +731,20 @@ static void get_device_flag(char flag[], int size, char *list_name)
                 wifi_util_error_print(WIFI_APPS,
                     "%s:%d failed to set flag, vap index %d is more than size %d\n", __func__,
                     __LINE__, buf_int[i], size);
-                return;
+                break;
             }
         }
     } else {
         flag[0] = 1;
         flag[1] = 1;
+    }
+
+    target = getRepurposeTargetVapIndex();
+    if ((target >= 0) && (target < size) && isVapRepurposed(target)) {
+        private_index = getPrivateApFromRadioIndex(getRadioIndexFromAp(target));
+        if ((private_index < (unsigned int)size) && flag[private_index]) {
+            flag[target] = 1;
+        }
     }
 }
 
@@ -815,12 +839,13 @@ void print_sta_client_telemetry_data(unsigned int num_devs, int vap_index, sta_d
 #define MAX_BUFF_SIZE BSS_MAX_NUM_STATIONS *CLIENT_TELEMETRY_PARAM_MAX_LEN
 
 #ifdef CONFIG_IEEE80211BE
-static void upload_mld_telemetry_data() {
+static void upload_mld_telemetry_data(wifi_app_t *app) {
     unsigned int mld_idx, index;
     rdk_wifi_vap_info_t *rdk_vap_info = NULL;
     wifi_vap_info_t *vap_info = NULL;
     char buff[MAX_BUFF_SIZE];
     char tmp[128];
+    sta_vap_key_t sta_key;
     apmld_map_t mld_map = {0};
     update_apmld_map(&mld_map);
 
@@ -864,6 +889,19 @@ static void upload_mld_telemetry_data() {
                         case 3: l3++; break;
                         default: break;
                     }
+                    to_sta_key(sta->dev_stats.cli_MACAddress, sta_key);
+                    wifi_mld_sta_info_t *mld_sta = (wifi_mld_sta_info_t *)hash_map_get(app->data.u.whix.mlo_clients_map, sta_key);
+                    if (mld_sta == NULL) {
+                        mld_sta = (wifi_mld_sta_info_t *)calloc(sizeof(wifi_mld_sta_info_t), 1);
+                        if (mld_sta == NULL) {
+                            wifi_util_error_print(WIFI_APPS, "%s:%d Error in allocating memory\n", __func__,
+                                __LINE__);
+                            pthread_mutex_unlock(rdk_vap_info->associated_devices_lock);
+                            return;
+                        }
+                        memcpy(mld_sta, &sta->mld_info, sizeof(wifi_mld_sta_info_t));
+                        hash_map_put(app->data.u.whix.mlo_clients_map, strdup(sta_key), mld_sta);
+                    }
                 }
                 sta = hash_map_get_next(rdk_vap_info->associated_devices_map, sta);
             }
@@ -894,7 +932,7 @@ static void upload_mld_telemetry_data() {
 int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigned int vap_index,
     sta_data_t *sta)
 {
-    sta_key_t sta_key;
+    sta_vap_key_t sta_key;
     char buff[MAX_BUFF_SIZE];
     char telemetryBuff[MAX_BUFF_SIZE];
     char tmp[128];
@@ -928,7 +966,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         wifi_util_error_print(WIFI_CTRL, "%s:%d NULL rdk_vap_info pointer\n", __func__, __LINE__);
         return RETURN_ERR;
     }
-    if (strlen(vap_info->repurposed_vap_name) != 0) {
+    if (strlen(vap_info->repurposed_vap_name) != 0 && !isVapRepurposed(vap_index)) {
         wifi_util_info_print(WIFI_APPS, "Managed wifi is enabled on the device\n");
         is_managed_wifi = true;
     }
@@ -1031,7 +1069,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         for (itr = 1; itr < strlen(t_string); itr++) {
             t_string[itr] = toupper(t_string[itr]);
         }
-        if (isVapPrivate(vap_index)) {
+        if (isVapPrivateNetwork(vap_index)) {
             snprintf(eventName, sizeof(eventName), "%sclientMac_split", t_string);
             get_stubs_descriptor()->t2_event_s_fn(eventName, telemetryBuff);
         } else if (isVapXhs(vap_index)) {
@@ -1053,7 +1091,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         //    "xh_cnt_1_split","content": "WIFI_MAC_3_TOTAL_COUNT:","type": "wifihealth.txt",
         //    "header": "xh_cnt_2_split","content": "WIFI_MAC_4_TOTAL_COUNT:","type":
         //    "wifihealth.txt",
-        if (isVapPrivate(vap_index)) {
+        if (isVapPrivateNetwork(vap_index)) {
             if (0 == active_num_dev) {
                 snprintf(eventName, sizeof(eventName), "WIFI_INFO_Zero_%s_Clients", t_string);
                 get_stubs_descriptor()->t2_event_d_fn(eventName, 1);
@@ -1094,7 +1132,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
     }
     strncat(buff, "\n", 2);
     write_to_file(wifi_health_log, buff);
-    if (isVapPrivate(vap_index)) {
+    if (isVapPrivateNetwork(vap_index)) {
         t_str = convert_radio_index_to_band_str_g(getRadioIndexFromAp(vap_index));
         if (t_str != NULL) {
             strncpy(t_string, t_str, sizeof(t_string) - 1);
@@ -1146,7 +1184,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
     }
     strncat(buff, "\n", 2);
     write_to_file(wifi_health_log, buff);
-    if (isVapPrivate(vap_index)) {
+    if (isVapPrivateNetwork(vap_index)) {
         snprintf(eventName, sizeof(eventName), "WIFI_CW_%d_split", vap_index + 1);
         get_stubs_descriptor()->t2_event_s_fn(eventName, telemetryBuff);
     } else if (isVapLnfPsk(vap_index) && is_managed_wifi) {
@@ -1182,7 +1220,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         }
         strncat(buff, "\n", 2);
         write_to_file(wifi_health_log, buff);
-        if (isVapPrivate(vap_index)) {
+        if (isVapPrivateNetwork(vap_index)) {
             snprintf(eventName, sizeof(eventName), "WIFI_SNR_%d_split", vap_index + 1);
             get_stubs_descriptor()->t2_event_s_fn(eventName, telemetryBuff);
         } else if (isVapLnfPsk(vap_index) && is_managed_wifi) {
@@ -1204,7 +1242,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
     }
     strncat(buff, "\n", 2);
     write_to_file(wifi_health_log, buff);
-    if (isVapPrivate(vap_index)) {
+    if (isVapPrivateNetwork(vap_index)) {
         snprintf(eventName, sizeof(eventName), "WIFI_TX_%d_split", vap_index + 1);
         get_stubs_descriptor()->t2_event_s_fn(eventName, telemetryBuff);
     } else if (isVapLnfPsk(vap_index) && is_managed_wifi) {
@@ -1226,7 +1264,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
     strncat(buff, "\n", 2);
     write_to_file(wifi_health_log, buff);
     //  "header": "WIFI_RX_1_split", "content": "WIFI_RXCLIENTS_1:", "type": "wifihealth.txt",
-    if (isVapPrivate(vap_index)) {
+    if (isVapPrivateNetwork(vap_index)) {
         snprintf(eventName, sizeof(eventName), "WIFI_RX_%d_split", vap_index + 1);
         get_stubs_descriptor()->t2_event_s_fn(eventName, telemetryBuff);
     } else if (isVapLnfPsk(vap_index) && is_managed_wifi) {
@@ -1249,7 +1287,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         }
         strncat(buff, "\n", 2);
         write_to_file(wifi_health_log, buff);
-        if (isVapPrivate(vap_index)) {
+        if (isVapPrivateNetwork(vap_index)) {
             snprintf(eventName, sizeof(eventName), "MAXTX_%d_split", vap_index + 1);
             get_stubs_descriptor()->t2_event_s_fn(eventName, telemetryBuff);
         } else if (isVapLnfPsk(vap_index) && is_managed_wifi) {
@@ -1272,7 +1310,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         }
         strncat(buff, "\n", 2);
         write_to_file(wifi_health_log, buff);
-        if (isVapPrivate(vap_index)) {
+        if (isVapPrivateNetwork(vap_index)) {
             snprintf(eventName, sizeof(eventName), "MAXRX_%d_split", vap_index + 1);
             get_stubs_descriptor()->t2_event_s_fn(eventName, telemetryBuff);
         } else if (isVapLnfPsk(vap_index) && is_managed_wifi) {
@@ -1302,7 +1340,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         memset(buff, 0, MAX_BUFF_SIZE);
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_BYTESSENTCLIENTS_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
-            to_sta_key(sta[i].sta_mac, sta_key);
+            to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
             dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
             if (dev_stats_last == NULL) {
                 dev_stats_last = (wifi_associated_dev3_t *)calloc(sizeof(wifi_associated_dev3_t),
@@ -1332,7 +1370,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_BYTESRECEIVEDCLIENTS_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1357,7 +1395,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_PACKETSSENTCLIENTS_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1374,7 +1412,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         }
         strncat(buff, "\n", 2);
         write_to_file(wifi_health_log, buff);
-        if (isVapPrivate(vap_index)) {
+        if (isVapPrivateNetwork(vap_index)) {
             snprintf(eventName, sizeof(eventName), "WIFI_PACKETSSENTCLIENTS_%d_split",
                 vap_index + 1);
             get_stubs_descriptor()->t2_event_s_fn(eventName, telemetryBuff);
@@ -1390,7 +1428,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_PACKETSRECEIVEDCLIENTS_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1415,7 +1453,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_ERRORSSENT_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1432,7 +1470,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         }
         strncat(buff, "\n", 2);
         write_to_file(wifi_health_log, buff);
-        if (isVapPrivate(vap_index)) {
+        if (isVapPrivateNetwork(vap_index)) {
             snprintf(eventName, sizeof(eventName), "WIFI_ERRORSSENT_%d_split", vap_index + 1);
             get_stubs_descriptor()->t2_event_s_fn(eventName, telemetryBuff);
         } else if (isVapLnfPsk(vap_index) && is_managed_wifi) {
@@ -1448,7 +1486,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_RETRANSCOUNT_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1465,7 +1503,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         }
         strncat(buff, "\n", 2);
         write_to_file(wifi_health_log, buff);
-        if (isVapPrivate(vap_index)) {
+        if (isVapPrivateNetwork(vap_index)) {
             snprintf(eventName, sizeof(eventName), "WIFIRetransCount%d_split", vap_index + 1);
             get_stubs_descriptor()->t2_event_s_fn(eventName, telemetryBuff);
         } else if (isVapLnfPsk(vap_index) && is_managed_wifi) {
@@ -1480,7 +1518,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_FAILEDRETRANSCOUNT_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1504,7 +1542,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_RETRYCOUNT_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1528,7 +1566,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         snprintf(buff, MAX_BUFF_SIZE - 1, "%s WIFI_MULTIPLERETRYCOUNT_%d:", tmp, vap_index + 1);
         for (i = 0; i < num_devs; i++) {
             if (sta[i].dev_stats.cli_Active == true) {
-                to_sta_key(sta[i].sta_mac, sta_key);
+                to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
                 dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
                 if (dev_stats_last == NULL) {
                     wifi_util_error_print(WIFI_APPS, "%s:%d Hash map get failed\n", __func__,
@@ -1549,7 +1587,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
 
     if (stflag[vap_index]) {
         for (i = 0; i < num_devs; i++) {
-            to_sta_key(sta[i].sta_mac, sta_key);
+            to_sta_vap_key(sta[i].sta_mac, sta_key, vap_index);
             dev_stats_last = (wifi_associated_dev3_t *)hash_map_get(last_stats_map, sta_key);
             if (dev_stats_last != NULL) {
                 memcpy(dev_stats_last, &sta[i].dev_stats, sizeof(wifi_associated_dev3_t));
@@ -1575,7 +1613,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
     }
     strncat(buff, "\n", 2);
     write_to_file(wifi_health_log, buff);
-    if (isVapPrivate(vap_index)) {
+    if (isVapPrivateNetwork(vap_index)) {
         snprintf(eventName, sizeof(eventName), "GB_RSSI_%d_split", vap_index + 1);
         get_stubs_descriptor()->t2_event_s_fn(eventName, telemetryBuff);
     } else if (isVapLnfPsk(vap_index) && is_managed_wifi) {
@@ -1606,7 +1644,7 @@ int upload_client_telemetry_data(wifi_app_t *app, unsigned int num_devs, unsigne
         }
         strncat(buff, "\n", 2);
         write_to_file(wifi_health_log, buff);
-        if (isVapPrivate(vap_index)) {
+        if (isVapPrivateNetwork(vap_index)) {
             snprintf(eventName, sizeof(eventName), "WIFI_REC_%d_split", vap_index + 1);
             get_stubs_descriptor()->t2_event_s_fn(eventName, telemetryBuff);
         } else if (isVapLnfPsk(vap_index) && is_managed_wifi) {
@@ -1640,13 +1678,13 @@ void update_clientdiagdata(wifi_app_t *app, unsigned int num_devs, int vap_idx,
 
     // check call
     upload_client_debug_stats_whix(vap_idx);
-    if (isVapHotspotSecure(vap_idx)) {
+    if (isVapHotspotSecure(vap_idx) && !isVapRepurposed(vap_idx)) {
         upload_ap_telemetry_anqp_whix(vap_idx);
     }
 #ifdef CONFIG_IEEE80211BE
     if (vap_idx == 0) {
         //update once per cycle
-        upload_mld_telemetry_data();
+        upload_mld_telemetry_data(app);
     }
 #endif
     upload_client_telemetry_data(app, num_devs, vap_idx, assoc_stats);
@@ -2341,11 +2379,25 @@ void radius_failover_and_fallback_marker(wifi_app_t *app, void *data)
 static void update_last_stats_map(wifi_app_t *app, void *data)
 {
     assoc_dev_data_t *assoc_data = (assoc_dev_data_t *)data;
-    mac_addr_str_t mac_str = { 0 };
+    sta_vap_key_t sta_key;
 
-    to_mac_str(assoc_data->dev_stats.cli_MACAddress, mac_str);
-
-    free(hash_map_remove(app->data.u.whix.last_stats_map, mac_str));
+#ifdef CONFIG_IEEE80211BE
+    to_sta_key(assoc_data->dev_stats.cli_MACAddress, sta_key);
+    wifi_mld_sta_info_t *mld_sta = (wifi_mld_sta_info_t *)hash_map_remove(
+        app->data.u.whix.mlo_clients_map, sta_key);
+    bool is_mlo_client = (mld_sta != NULL);
+    free(mld_sta);
+    if (is_mlo_client){
+        for (int vap = 0; vap < MAX_VAP; vap++) {
+            if (vap == assoc_data->ap_index)
+                continue; // Skip current vap - it will be remove at the end
+            to_sta_vap_key(assoc_data->dev_stats.cli_MACAddress, sta_key, vap);
+            free(hash_map_remove(app->data.u.whix.last_stats_map, sta_key));
+        }
+    }
+#endif
+    to_sta_vap_key(assoc_data->dev_stats.cli_MACAddress, sta_key, assoc_data->ap_index);
+    free(hash_map_remove(app->data.u.whix.last_stats_map, sta_key));
 }
 
 void handle_whix_hal_ind_event(wifi_app_t *app, wifi_event_t *event)
@@ -2462,6 +2514,13 @@ int whix_init(wifi_app_t *app, unsigned int create_flag)
         wifi_util_error_print(WIFI_APPS, "%s:%d Failed to create hash_map\n", __func__, __LINE__);
         return RETURN_ERR;
     }
+#ifdef CONFIG_IEEE80211BE
+    app->data.u.whix.mlo_clients_map = hash_map_create();
+    if (app->data.u.whix.mlo_clients_map == NULL) {
+        wifi_util_error_print(WIFI_APPS, "%s:%d Failed to create hash_map\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+#endif
     return RETURN_OK;
 }
 
@@ -2477,6 +2536,9 @@ int whix_deinit(wifi_app_t *app)
     }
 
     hash_map_destroy(app->data.u.whix.last_stats_map);
+#ifdef CONFIG_IEEE80211BE
+    hash_map_destroy(app->data.u.whix.mlo_clients_map);
+#endif
 
     return RETURN_OK;
 }

@@ -86,6 +86,9 @@ typedef enum {
     wifi_event_webconfig_br_report,
     wifi_event_webconfig_set_ignite_data,
     wifi_event_webconfig_set_data_nasta,
+    wifi_event_webconfig_repurposed_vap_request,
+    wifi_event_webconfig_repurposed_vap_force_apply,
+    wifi_event_webconfig_repurposed_vap_security,
     wifi_event_webconfig_max,
 
     // HAL events
@@ -192,6 +195,8 @@ typedef enum {
     wifi_event_type_sm_app_enable,
     wifi_event_type_wei_rfc_config,
     wifi_event_type_send_btm_req,
+    wifi_event_type_backhaul_steer,
+    wifi_event_type_backhaul_steer_result,
     wifi_event_command_max,
 
     wifi_event_monitor_diagnostics = wifi_event_type_base
