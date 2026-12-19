@@ -44,6 +44,7 @@ typedef struct {
     ULONG ssid_MulticastBytesReceived;
     ULONG ssid_BroadcastBytesSent;
     ULONG ssid_BroadcastBytesReceived;
+    wifi_ssidTrafficStats2_t ssid_stats; /* Device.WiFi.SSID.{i}.Stats. */
 } vap_traffic_stats_t;
 
 typedef struct {
