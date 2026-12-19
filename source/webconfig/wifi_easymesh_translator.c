@@ -3197,6 +3197,11 @@ webconfig_error_t translate_from_easymesh_bssinfo_to_vap_per_radio(webconfig_sub
             return webconfig_error_translate_from_easymesh;
         }
 
+        // Only an M2 radio config may change the enabled state; refreshes (e.g. vendor IE) keep the current one.
+        if (radio_config == NULL && vap->vap_mode == wifi_vap_mode_ap) {
+            vap->u.bss_info.enabled = vap_info_row->enabled;
+        }
+
         if (radio_config != NULL) {
             for(k = 0; k < radio_config->noofbssconfig; k++) {
                 convert_vap_name_to_hault_type(&haultype, (char *)vap->vap_name);
