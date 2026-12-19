@@ -100,9 +100,7 @@
 #define ONEWIFI_DB_VERSION_2G11AXENABLE_RFC_FLAG 100054
 #define ONEWIFI_DB_VERSION_2GIEEE80211AX_FLAG 100056
 #define ONEWIFI_DB_VERSION_IEEE80211BN_FLAG 100057
-#ifdef CONFIG_IEEE80211BN
 #define ONEWIFI_DB_VERSION_NPCA_FLAG 100058
-#endif /* CONFIG_IEEE80211BN */
 
 #define IGNITE_MIN_CHUTIL_THRESHOLD  50
 #define IGNITE_MAX_CHUTIL_THRESHOLD 100
@@ -5303,8 +5301,6 @@ static void wifidb_radio_config_upgrade(unsigned int index, wifi_radio_operation
             return;
         }
     }
-#endif /* CONFIG_IEEE80211BN */
-#ifdef CONFIG_IEEE80211BN
     if (g_wifidb->db_version < ONEWIFI_DB_VERSION_NPCA_FLAG) {
         wifi_util_info_print(WIFI_DB, "%s:%d upgrade radio=%u NPCA defaults (db_version=%d)\n", __func__, __LINE__,
             index, g_wifidb->db_version);

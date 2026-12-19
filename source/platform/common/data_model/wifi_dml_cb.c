@@ -777,7 +777,7 @@ bool radio_get_param_bool_value(void *obj_ins_context, char *param_name, bool *o
         *output_value = false;
 #endif // defined(FEATURE_SUPPORT_ECOPOWERDOWN)
 #ifdef CONFIG_IEEE80211BN
-    } else if (STR_CMP(param_name, "X_IPQ_COM_NPCAEnable")) {
+    } else if (STR_CMP(param_name, "NPCAEnable")) {
         *output_value = pcfg->npca_enable;
 #endif /* CONFIG_IEEE80211BN */
     } else {
@@ -872,9 +872,9 @@ bool radio_get_param_uint_value(void *obj_ins_context, char *param_name, uint32_
         DM_CHECK_NULL_WITH_RC(dm_radio_default, false);
         *output_value = dm_radio_default->ExtensionChannel;
 #ifdef CONFIG_IEEE80211BN
-    } else if (STR_CMP(param_name, "X_IPQ_COM_NPCAChannel")) {
+    } else if (STR_CMP(param_name, "NPCAChannel")) {
         *output_value = pcfg->npca_channel;
-    } else if (STR_CMP(param_name, "X_IPQ_COM_NPCABitmap")) {
+    } else if (STR_CMP(param_name, "NPCAPunctBitmap")) {
         *output_value = pcfg->npca_bitmap;
 #endif /* CONFIG_IEEE80211BN */
     } else {
@@ -1142,7 +1142,7 @@ bool radio_set_param_bool_value(void *obj_ins_context, char *param_name, bool ou
         is_radio_config_changed = true;
 #endif // defined(FEATURE_SUPPORT_ECOPOWERDOWN)
 #ifdef CONFIG_IEEE80211BN
-    } else if (STR_CMP(param_name, "X_IPQ_COM_NPCAEnable")) {
+    } else if (STR_CMP(param_name, "NPCAEnable")) {
         if (dm_radio_param->npca_enable == output_value) {
             return true;
         }
@@ -1225,7 +1225,7 @@ bool radio_set_param_int_value(void *obj_ins_context, char *param_name, int outp
 #ifdef CONFIG_IEEE80211BN
 static bool radio_set_npca_param_uint_value(wifi_radio_operationParam_t *radio_param, char *param_name, uint32_t value)
 {
-    bool is_channel = STR_CMP(param_name, "X_IPQ_COM_NPCAChannel");
+    bool is_channel = STR_CMP(param_name, "NPCAChannel");
 
     if (!radio_param->npca_enable || value > (is_channel ? 255U : 65535U)) {
         return false;
@@ -1346,7 +1346,7 @@ bool radio_set_param_uint_value(void *obj_ins_context, char *param_name, uint32_
             dm_radio_default->ExtensionChannel = output_value;
         }
 #ifdef CONFIG_IEEE80211BN
-    } else if (STR_CMP(param_name, "X_IPQ_COM_NPCAChannel") || STR_CMP(param_name, "X_IPQ_COM_NPCABitmap")) {
+    } else if (STR_CMP(param_name, "NPCAChannel") || STR_CMP(param_name, "NPCAPunctBitmap")) {
         return radio_set_npca_param_uint_value(dm_radio_param, param_name, output_value);
 #endif /* CONFIG_IEEE80211BN */
     } else {

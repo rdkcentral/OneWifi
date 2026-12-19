@@ -1252,15 +1252,15 @@
 										"type": "boolean",
 										"writable": true
 									},
-									"X_IPQ_COM_NPCAEnable": {
+									"NPCAEnable": {
 										"type": "boolean",
 										"writable": true
 									},
-									"X_IPQ_COM_NPCAChannel": {
+									"NPCAChannel": {
 										"$ref": "#/definitions/uint8_t",
 										"writable": true
 									},
-									"X_IPQ_COM_NPCABitmap": {
+									"NPCAPunctBitmap": {
 										"$ref": "#/definitions/uint16_t",
 										"writable": true
 									},

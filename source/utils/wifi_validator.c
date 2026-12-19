@@ -2183,14 +2183,14 @@ int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radi
         wifi_radio_info->DFSTimer = param->valuedouble;
 
 #ifdef CONFIG_IEEE80211BN
-        validate_param_bool(wifi, "X_IPQ_COM_NPCAEnable", param);
+        validate_param_bool(wifi, "NPCAEnable", param);
         wifi_radio_info->npca_enable = cJSON_IsTrue(param);
-        validate_param_integer(wifi, "X_IPQ_COM_NPCAChannel", param);
+        validate_param_integer(wifi, "NPCAChannel", param);
         if (!(param->valuedouble >= 0 && param->valuedouble <= 255) || param->valuedouble != (UINT)param->valuedouble) {
             return RETURN_ERR;
         }
         wifi_radio_info->npca_channel = (UINT)param->valuedouble;
-        validate_param_integer(wifi, "X_IPQ_COM_NPCABitmap", param);
+        validate_param_integer(wifi, "NPCAPunctBitmap", param);
         if (!(param->valuedouble >= 0 && param->valuedouble <= 65535) ||
             param->valuedouble != (UINT)param->valuedouble) {
             return RETURN_ERR;
