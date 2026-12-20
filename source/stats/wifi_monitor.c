@@ -1570,7 +1570,10 @@ int get_sta_stats_info (assoc_dev_data_t *assoc_dev_data) {
     assoc_dev_data->dev_stats.cli_SignalStrength = sta_data->dev_stats.cli_SignalStrength;
     assoc_dev_data->dev_stats.cli_Retransmissions = sta_data->dev_stats.cli_Retransmissions;
     assoc_dev_data->dev_stats.cli_Active = sta_data->dev_stats.cli_Active;
-    memcpy(assoc_dev_data->dev_stats.cli_MLDAddr, sta_data->dev_stats.cli_MLDAddr, sizeof(mac_address_t));
+    /* Polled HAL stats may not carry MLD identity; keep the values learned at association. */
+    if (!is_zero_mac(sta_data->dev_stats.cli_MLDAddr)) {
+        memcpy(assoc_dev_data->dev_stats.cli_MLDAddr, sta_data->dev_stats.cli_MLDAddr, sizeof(mac_address_t));
+    }
     memcpy(assoc_dev_data->dev_stats.cli_OperatingStandard, sta_data->dev_stats.cli_OperatingStandard, sizeof(char)*64);
     memcpy(assoc_dev_data->dev_stats.cli_OperatingChannelBandwidth, sta_data->dev_stats.cli_OperatingChannelBandwidth, sizeof(char)*64);
     assoc_dev_data->dev_stats.cli_SNR = sta_data->dev_stats.cli_SNR;
@@ -1595,8 +1598,12 @@ int get_sta_stats_info (assoc_dev_data_t *assoc_dev_data) {
     assoc_dev_data->dev_stats.cli_MultipleRetryCount = sta_data->dev_stats.cli_MultipleRetryCount;
     assoc_dev_data->dev_stats.cli_MaxDownlinkRate = sta_data->dev_stats.cli_MaxDownlinkRate;
     assoc_dev_data->dev_stats.cli_MaxUplinkRate = sta_data->dev_stats.cli_MaxUplinkRate;
-    assoc_dev_data->dev_stats.cli_MLDEnable = sta_data->dev_stats.cli_MLDEnable;
-    memcpy(assoc_dev_data->link_address, sta_data->link_mac, sizeof(mac_address_t));
+    if (sta_data->dev_stats.cli_MLDEnable) {
+        assoc_dev_data->dev_stats.cli_MLDEnable = true;
+    }
+    if (!is_zero_mac(sta_data->link_mac)) {
+        memcpy(assoc_dev_data->link_address, sta_data->link_mac, sizeof(mac_address_t));
+    }
     assoc_dev_data->last_connect_time = 0;
     if (sta_data->last_connected_time.tv_sec > 0) {
         struct timespec tv_now;

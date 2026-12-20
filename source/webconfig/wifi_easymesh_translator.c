@@ -1624,6 +1624,10 @@ webconfig_error_t translate_associated_clients_to_easymesh_sta_info(webconfig_su
                     printf("%s:%d: client_state: %d\n", __func__, __LINE__, assoc_dev_data->client_state);
 
                     memcpy(em_sta_dev_info->id, assoc_dev_data->dev_stats.cli_MACAddress, sizeof(mac_address_t));
+                    /* For an MLD client id is the Client MLD MAC; link_address is the Affiliated
+                     * STA MAC on this VAP's link. EasyMesh reports it as STA_MAC in the STA link
+                     * metrics TLVs. It is zero for non-MLD clients. */
+                    memcpy(em_sta_dev_info->link_mac, assoc_dev_data->link_address, sizeof(mac_address_t));
                     if (vap->vap_mode == wifi_vap_mode_ap) {
                         memcpy(em_sta_dev_info->bssid, vap->u.bss_info.bssid,
                             sizeof(mac_address_t));
