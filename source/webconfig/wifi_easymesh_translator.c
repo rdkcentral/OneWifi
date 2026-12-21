@@ -123,6 +123,17 @@ unsigned int translate_auth_type_from_easymesh(unsigned int authtype)
     }
 }
 
+/* Modes where the security union holds a pre-shared key */
+static bool is_personal_security_mode(wifi_security_modes_t mode)
+{
+    return (mode == wifi_security_mode_wpa_personal) ||
+           (mode == wifi_security_mode_wpa2_personal) ||
+           (mode == wifi_security_mode_wpa_wpa2_personal) ||
+           (mode == wifi_security_mode_wpa3_personal) ||
+           (mode == wifi_security_mode_wpa3_transition) ||
+           (mode == wifi_security_mode_wpa3_compatibility);
+}
+
 /* Apply the M2 derived security settings shared by the AP and mesh STA
    branches. The union is read as RADIUS settings for the open modes (None,
    Enhanced Open) and the enterprise modes, and as the key otherwise. */
@@ -2892,18 +2903,41 @@ webconfig_error_t translate_em_common_to_sta_info_common(wifi_vap_info_t *vap, c
     snprintf(vap->u.sta_info.ssid, sizeof(vap->u.sta_info.ssid), "%s", vap_row->ssid);
     memcpy(vap->u.sta_info.bssid, vap_row->bssid.mac, sizeof(mac_address_t));
 
-    /*
-    if ((key_mgmt_conversion(&enum_sec, &len, STRING_TO_ENUM, vap_row->num_fronthaul_akms, (char(*)[])vap_row->fronthaul_akm)) != RETURN_OK) {
-        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d failed top convert key mgmt: "
-                "security mode 0x%x\n", __func__, __LINE__, vap->u.sta_info.security.mode);
-        return webconfig_error_translate_from_easymesh;
+    // Security mode from the row AKMs, only on a real change
+    if ((vap_row->num_fronthaul_akms > 0) && (vap_row->num_fronthaul_akms <= EM_MAX_AKMS)) {
+        wifi_security_modes_t enum_sec = vap->u.sta_info.security.mode;
+        char akms[EM_MAX_AKMS][MAX_SEC_LEN];
+        int len = 0;
+        int i;
+
+        memset(akms, 0, sizeof(akms));
+        for (i = 0; i < vap_row->num_fronthaul_akms; i++) {
+            snprintf(akms[i], sizeof(akms[i]), "%s", vap_row->fronthaul_akm[i]);
+        }
+
+        if (key_mgmt_conversion(&enum_sec, &len, STRING_TO_ENUM, vap_row->num_fronthaul_akms, akms, NULL) != RETURN_OK) {
+            wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: key mgmt conversion failed for sta '%s', keeping security mode %d\n",
+                    __func__, __LINE__, vap->vap_name, vap->u.sta_info.security.mode);
+        } else if ((enum_sec != vap->u.sta_info.security.mode) && is_personal_security_mode(enum_sec)) {
+            char key[sizeof(vap->u.sta_info.security.u.key.key)];
+
+            if (vap_row->mesh_sta_passphrase[0] != '\0') {
+                snprintf(key, sizeof(key), "%s", vap_row->mesh_sta_passphrase);
+            } else {
+                snprintf(key, sizeof(key), "%s", vap->u.sta_info.security.u.key.key);
+            }
+            wifi_util_info_print(WIFI_WEBCONFIG, "%s:%d: sta '%s' security mode %d -> %d\n", __func__, __LINE__,
+                    vap->vap_name, vap->u.sta_info.security.mode, enum_sec);
+            vap->u.sta_info.security.mode = enum_sec;
+            update_security_from_easymesh(&vap->u.sta_info.security, key);
+        }
     }
 
-    vap->u.sta_info.security.mode = enum_sec;
-
     // Copy Passphrase
-    snprintf(vap->u.sta_info.security.u.key.key, sizeof(vap->u.sta_info.security.u.key.key), "%s", vap_row->mesh_sta_passphrase);
-    */
+    if ((vap_row->mesh_sta_passphrase[0] != '\0') && is_personal_security_mode(vap->u.sta_info.security.mode)) {
+        snprintf(vap->u.sta_info.security.u.key.key, sizeof(vap->u.sta_info.security.u.key.key), "%s", vap_row->mesh_sta_passphrase);
+    }
+
     return webconfig_error_none;
 }
 // translate_em_bss_to_private_vap_info() em_bss_info_t data elements of wifi_vap_info_t of Onewifi for private vaps
