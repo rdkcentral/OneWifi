@@ -472,7 +472,8 @@ wifi_app_descriptor_t app_desc[] = {
 #ifdef ONEWIFI_EASYCONNECT_APP_SUPPORT
     {
         wifi_app_inst_easyconnect, 0,
-        wifi_event_type_hal_ind,
+        /* command: Device.WiFi.EC.TriggerStaScan is queued as wifi_event_type_command */
+        wifi_event_type_hal_ind | wifi_event_type_command,
         true, true,
         "EasyConnect",
         easyconnect_init, easyconnect_event, easyconnect_deinit,

@@ -1,0 +1,127 @@
+diff --git a/configure.ac b/configure.ac
+index eda4f5c9..9cd3a0f6 100644
+--- a/configure.ac
++++ b/configure.ac
+@@ -137,6 +137,7 @@ AM_CONDITIONAL([ONEWIFI_CAC_APP_SUPPORT], [test x$ONEWIFI_CAC_APP_SUPPORT = xtru
+ AM_CONDITIONAL([WIFI_SENSING_APP_SUPPORT], [test x$WIFI_SENSING_APP_SUPPORT = xtrue])
+ AM_CONDITIONAL([ONEWIFI_MULTIAP_APP_SUPPORT], [test x$ONEWIFI_MULTIAP_APP_SUPPORT = xtrue])
+ AM_CONDITIONAL([ONEWIFI_STA_MGR_APP_SUPPORT], [test x$ONEWIFI_STA_MGR_APP_SUPPORT  = xtrue])
++AM_CONDITIONAL([ONEWIFI_EASYCONNECT_APP_SUPPORT], [test x$ONEWIFI_EASYCONNECT_APP_SUPPORT = xtrue])
+ AM_CONDITIONAL([ONEWIFI_DML_SUPPORT], [test x$ONEWIFI_DML_SUPPORT_MAKEFILE = xtrue])
+ AM_CONDITIONAL([ONEWIFI_JSON_DML_SUPPORT], [test x$ONEWIFI_JSON_DML_SUPPORT = xtrue])
+ AM_CONDITIONAL([ONEWIFI_DBUS_SUPPORT], [test x$ONEWIFI_DBUS_SUPPORT = xtrue])
+diff --git a/source/apps/easyconnect/wifi_easyconnect.c b/source/apps/easyconnect/wifi_easyconnect.c
+index 533f4d3d..ae6c81b3 100644
+--- a/source/apps/easyconnect/wifi_easyconnect.c
++++ b/source/apps/easyconnect/wifi_easyconnect.c
+@@ -107,7 +107,7 @@ static void handle_hal_event(wifi_app_t *app, wifi_event_subtype_t event_subtype
+     }
+ }
+ 
+-static bus_error_t event_sub_handler(char *eventName, bus_event_sub_action_t action,
++static __attribute__((unused)) bus_error_t event_sub_handler(char *eventName, bus_event_sub_action_t action,
+     int32_t interval, bool *autoPublish)
+ {
+     uint32_t radio_idx = 0;
+@@ -167,7 +167,30 @@ static void start_sta_channel_scan(void *data, unsigned int len)
+ 
+     wifi_prop = &mgr->hal_cap.wifi_prop;
+ 
+-    for (unsigned int k = 0;
++    /* The request carries the bSTA interface MAC; resolve it to its radio first */
++    for (unsigned int r = 0; r < getNumberRadios() && !found_radio; r++) {
++        wifi_vap_info_map_t *vap_map = &mgr->radio_config[r].vaps.vap_map;
++        for (unsigned int v = 0; v < vap_map->num_vaps; v++) {
++            wifi_vap_info_t *vap = &vap_map->vap_array[v];
++            if (vap->vap_mode == wifi_vap_mode_sta &&
++                memcmp(vap->u.sta_info.mac, scan_req->ruid, sizeof(mac_addr_t)) == 0) {
++                for (unsigned int k = 0; k < (sizeof(wifi_prop->radio_interface_map) /
++                         sizeof(radio_interface_mapping_t)); k++) {
++                    if ((unsigned int)wifi_prop->radio_interface_map[k].radio_index == r) {
++                        radio_iface_map = &wifi_prop->radio_interface_map[k];
++                        found_radio = true;
++                        wifi_util_dbg_print(WIFI_EC,
++                            "%s:%d Scan on bSTA " MACSTRFMT " vap %d radio %u\n", __func__,
++                            __LINE__, MAC2STR(scan_req->ruid), vap->vap_index, r);
++                        break;
++                    }
++                }
++                break;
++            }
++        }
++    }
++
++    for (unsigned int k = 0; !found_radio &&
+          k < (sizeof(wifi_prop->radio_interface_map) / sizeof(radio_interface_mapping_t)); k++) {
+         radio_iface_map = &(wifi_prop->radio_interface_map[k]);
+         if (radio_iface_map == NULL) {
+@@ -226,8 +249,15 @@ static void start_sta_channel_scan(void *data, unsigned int len)
+         }
+     }
+ 
++    // The HAL filters STA scan results by the configured SSID; DPP needs every BSS to find CCE
++    if (wifi_hal_setScanAllSsids(radio_iface_map->radio_index, true) != RETURN_OK) {
++        wifi_util_error_print(WIFI_EC, "%s:%d Failed to request all-SSID scan on radio: %d\n",
++            __func__, __LINE__, radio_iface_map->radio_index);
++    }
++
+     if (wifi_hal_startScan(radio_iface_map->radio_index, WIFI_RADIO_SCAN_MODE_OFFCHAN, SCAN_DWELL_MS,
+             num_channels, channels) != RETURN_OK) {
++        wifi_hal_setScanAllSsids(radio_iface_map->radio_index, false);
+         wifi_util_error_print(WIFI_EC, "%s:%d Failed to start station scan on radio: %d\n",
+             __func__, __LINE__, radio_iface_map->radio_index);
+         return;
+@@ -288,6 +318,7 @@ int easyconnect_event(wifi_app_t *app, wifi_event_t *event)
+             event->event_type);
+         break;
+     }
++    return RETURN_OK;
+ }
+ 
+ int easyconnect_init(wifi_app_t *app, unsigned int create_flags)
+diff --git a/source/apps/wifi_apps.c b/source/apps/wifi_apps.c
+index f9d8e886..a8d53bac 100644
+--- a/source/apps/wifi_apps.c
++++ b/source/apps/wifi_apps.c
+@@ -472,7 +472,8 @@ wifi_app_descriptor_t app_desc[] = {
+ #ifdef ONEWIFI_EASYCONNECT_APP_SUPPORT
+     {
+         wifi_app_inst_easyconnect, 0,
+-        wifi_event_type_hal_ind,
++        /* command: Device.WiFi.EC.TriggerStaScan is queued as wifi_event_type_command */
++        wifi_event_type_hal_ind | wifi_event_type_command,
+         true, true,
+         "EasyConnect",
+         easyconnect_init, easyconnect_event, easyconnect_deinit,
+diff --git a/source/core/Makefile.am b/source/core/Makefile.am
+index 9d692f23..5a894534 100644
+--- a/source/core/Makefile.am
++++ b/source/core/Makefile.am
+@@ -165,6 +165,13 @@ OneWifi_SOURCES += $(top_srcdir)/source/apps/sta_mgr/wifi_sta_mgr.c
+ OneWifi_CPPFLAGS += -DONEWIFI_STA_MGR_APP_SUPPORT
+ endif
+ 
++if ONEWIFI_EASYCONNECT_APP_SUPPORT
++# Provides Device.WiFi.EC.TriggerStaScan and Device.WiFi.EC.BSSInfo used by the
++# EasyMesh agent to build the DPP presence announcement channel list
++OneWifi_SOURCES += $(top_srcdir)/source/apps/easyconnect/wifi_easyconnect.c
++OneWifi_CPPFLAGS += -I$(top_srcdir)/source/apps/easyconnect -DONEWIFI_EASYCONNECT_APP_SUPPORT
++endif
++
+ if SM_APP_SUPPORT
+ OneWifi_SOURCES += $(top_srcdir)/source/apps/sm/wifi_sm.c $(top_srcdir)/source/apps/sm/sm_utils.c $(top_srcdir)/source/apps/sm/sm_report.c $(top_srcdir)/source/apps/sm/sm_client_cache.c $(top_srcdir)/source/apps/sm/sm_client_report.c $(top_srcdir)/source/apps/sm/sm_survey_cache.c $(top_srcdir)/source/apps/sm/sm_survey_report.c $(top_srcdir)/source/apps/sm/sm_neighbor_cache.c $(top_srcdir)/source/apps/sm/sm_neighbor_report.c
+ endif
+diff --git a/source/core/wifi_ctrl.c b/source/core/wifi_ctrl.c
+index 427e272d..7e4343f3 100644
+--- a/source/core/wifi_ctrl.c
++++ b/source/core/wifi_ctrl.c
+@@ -1142,6 +1142,9 @@ int scan_results_callback(int radio_index, wifi_bss_info_t **bss, unsigned int *
+         memcpy((unsigned char *)res->bss, (unsigned char *)(*bss), (*num)*sizeof(wifi_bss_info_t));
+     }
+ 
++    wifi_util_info_print(WIFI_CTRL, "%s:%d HAL scan results: radio_index=%d num_bss=%u sta_enabled=%d\n",
++        __func__, __LINE__, radio_index, *num, is_sta_enabled());
++
+     if (is_sta_enabled()) {
+         if(push_event_to_ctrl_queue(res, sizeof(scan_results_t), wifi_event_type_hal_ind,
+             wifi_event_scan_results, NULL) != RETURN_OK) {
