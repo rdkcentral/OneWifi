@@ -2930,6 +2930,12 @@ webconfig_error_t translate_em_common_to_sta_info_common(wifi_vap_info_t *vap, c
                     vap->vap_name, vap->u.sta_info.security.mode, enum_sec);
             vap->u.sta_info.security.mode = enum_sec;
             update_security_from_easymesh(&vap->u.sta_info.security, key);
+#if defined(CONFIG_IEEE80211BE)
+            if ((enum_sec == wifi_security_mode_wpa3_compatibility) &&
+                (strstr(vap->vap_name, "6g") != NULL)) {
+                vap->u.sta_info.security.mfp = wifi_mfp_cfg_required;
+            }
+#endif
         }
     }
 
