@@ -662,7 +662,16 @@ typedef struct {
     int  wei_rfc_mask;
     bool xfi_tel_enable_rfc;
     bool multiap_rfc;
+    bool repurposed_vap_enable;
+    wifi_security_modes_t repurposed_vap_security_mode;
 } wifi_rfc_dml_parameters_t;
+
+#define WIFI_REPURPOSED_VAP_ENABLE "Device.WiFi.Repurposed2GVap.Enable"
+#define WIFI_REPURPOSED_VAP_STATUS "Device.WiFi.Repurposed2GVap.Status"
+#define WIFI_REPURPOSED_PRIVATE_2G_NAME "private_ssid_2g_compat"
+#ifndef WIFI_REPURPOSED_VAP_TEST_SSID_FILE
+#define WIFI_REPURPOSED_VAP_TEST_SSID_FILE "/tmp/wifiRepurposedVapTestSsid"
+#endif
 
 typedef struct {
     bool notify_wifi_changes;
