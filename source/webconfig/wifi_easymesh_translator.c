@@ -1487,17 +1487,28 @@ static webconfig_error_t fill_assoc_sta_mld_info_from_assoc_dev(
     memset(sta_mld_info, 0, sizeof(em_assoc_sta_mld_info_t));
     memcpy(sta_mld_info->mac_addr, assoc_dev_data->dev_stats.cli_MACAddress, sizeof(mac_address_t));
 
+    /*
+     * EasyMesh Client Association Event (and Affiliated STA Metrics) require a real
+     * AP MLD MAC when the client is reported as MLD. WiFi_IsValidMacAddr() only checks
+     * string format, so 00:00:00:00:00:00 passes — match fill_ap_mld_info_from_vap and
+     * refuse to publish an assoc-STA-MLD row without a non-zero AP MLD MAC. Caller then
+     * skips update_assoc_sta_mld_info; Topology Notification uses link BSS encoding.
+     */
+    static const mac_address_t zero_mac = { 0 };
     uint8_mac_to_string_mac(vap->u.bss_info.bssid, bssid_mac_str);
-    wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d: Found AP MLD information for bssid=%s\n", __func__,
-        __LINE__, bssid_mac_str);
     uint8_mac_to_string_mac(vap->u.bss_info.mld_info.common_info.mld_addr, ap_mld_mac_str);
-    if (WiFi_IsValidMacAddr(ap_mld_mac_str)) {
-        memcpy(sta_mld_info->ap_mld_mac_addr, vap->u.bss_info.mld_info.common_info.mld_addr,
-            sizeof(mac_address_t));
-    } else {
-        wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d: No AP MLD MAC available for bssid %s\n",
-            __func__, __LINE__, bssid_mac_str);
+    if (!WiFi_IsValidMacAddr(ap_mld_mac_str) ||
+        memcmp(vap->u.bss_info.mld_info.common_info.mld_addr, zero_mac,
+            sizeof(mac_address_t)) == 0) {
+        wifi_util_error_print(WIFI_WEBCONFIG,
+            "%s:%d: No usable AP MLD MAC for bssid %s (mld_addr=%s); skip assoc STA MLD update\n",
+            __func__, __LINE__, bssid_mac_str, ap_mld_mac_str);
+        return webconfig_error_translate_to_easymesh;
     }
+    memcpy(sta_mld_info->ap_mld_mac_addr, vap->u.bss_info.mld_info.common_info.mld_addr,
+        sizeof(mac_address_t));
+    wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d: AP MLD MAC %s for bssid=%s\n", __func__,
+        __LINE__, ap_mld_mac_str, bssid_mac_str);
 
     sta_mld_info->str = (assoc_dev_data->mld_info.cli_MLModeCapa & STR) ? true : false;
     sta_mld_info->nstr = (assoc_dev_data->mld_info.cli_MLModeCapa & NSTR) ? true : false;
