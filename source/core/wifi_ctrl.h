@@ -34,6 +34,7 @@ extern "C" {
 #include "wifi_util.h"
 #include "wifi_webconfig.h"
 #include "wifi_apps_mgr.h"
+#include "wifi_ctrl_wei_rfc.h"
 
 #define WIFI_WEBCONFIG_PRIVATESSID         1
 #define WIFI_WEBCONFIG_HOMESSID            2
@@ -95,6 +96,9 @@ extern "C" {
 #define MAX_WIFI_SCHED_CSA_TIMEOUT     (8 * 1000)
 
 #define MAX_HOTSPOT_BLOB_SET_TIMEOUT             100
+#ifndef MAX_REPURPOSED_VAP_BLOB_APPLY_TIMEOUT
+#define MAX_REPURPOSED_VAP_BLOB_APPLY_TIMEOUT    80
+#endif
 #define MAX_WEBCONFIG_HOTSPOT_BLOB_SET_TIMEOUT   120
 #define MAX_VAP_RE_CFG_APPLY_RETRY     2
 
@@ -119,9 +123,6 @@ extern "C" {
 #define BUS_WFA_DML_CONFIG_FILE "Data_Elements_JSON_Schema_v3.0.json"
 
 #define CTRL_QUEUE_SIZE_MAX (700 * getNumberRadios())
-#define WEI_RFC_MASK        "Device.X_RDKCENTRAL-COM_WEI.RFC_MASK"
-#define WEI_MEASUREMENT_RFC      "Device.X_RDKCENTRAL-COM_WEI.Enable"
-#define WEI_LQ_CLIENT_ENABLE_DMPATH     "Device.X_RDKCENTRAL-COM_WEI.LQ.Client.Enable"
 
 extern bool is_sta_set;
 
@@ -174,11 +175,19 @@ typedef struct {
     char *result;
 } wifiapi_t;
 
+#define MAX_TRACKED_VAPS (MAX_NUM_RADIOS * MAX_NUM_VAP_PER_RADIO)
+
+typedef struct {
+    int active_blocks;
+    int original_filter_mode;
+    bool mode_saved;
+} vap_acl_state_t;
+
 typedef struct kick_details {
     char *kick_list;
     int vap_index;
-    int original_filter_mode;
-    bool filter_mode_changed;
+    int timer_id;
+    bool cancelled_by_unblock;
 }kick_details_t;
 
 typedef struct {
@@ -236,6 +245,14 @@ typedef struct hotspot_cfg_sem_param {
     bool cfg_status;
 } hotspot_cfg_sem_param_t;
 
+typedef struct {
+    wifi_security_modes_t mode;
+    wifi_encryption_method_t encr;
+    wifi_mfp_cfg_t mfp;
+    wifi_security_key_type_t key_type;
+    BOOL wpa3_transition_disable;
+} repurposed_vap_security_mode_t;
+
 typedef struct wifi_ctrl {
     bool                exit_ctrl;
     queue_t             *queue;
@@ -243,7 +260,6 @@ typedef struct wifi_ctrl {
     pthread_cond_t      cond;
     pthread_mutexattr_t attr;
     unsigned int        poll_period;
-    struct timespec     last_signalled_time;
     struct timespec     last_polled_time;
     struct scheduler    *sched;
     webconfig_t         webconfig;
@@ -266,9 +282,9 @@ typedef struct wifi_ctrl {
     bool                wifi_sta_5g_status_subscribed;
     bool                eth_bh_status_subscribed;
     bool                mesh_keep_out_chans_subscribed;
-    bool                wei_events_subscribed;
     wifiapi_t           wifiapi;
     wifi_rfc_dml_parameters_t    rfc_params;
+    wei_rfc_dml_parameters_t     wei_rfc_params;
     unsigned int        sta_tree_instance_num;
     unsigned int        ignite_tree_instance_num;
     vap_svc_t           ctrl_svc[vap_svc_type_max];
@@ -291,6 +307,11 @@ typedef struct wifi_ctrl {
     bool                hotspot_client_dhcp_failure_subscribed;
     bool                multiap_sta_enabled;
     int                 multiap_timer_id;
+    bool                repurposed_vap_status;
+    bool                repurposed_security_converted;
+    repurposed_vap_security_mode_t repurposed_security_original[MAX_VAP];
+    bool                repurposed_request_pending;
+    bool                repurposed_request_enable;
 } wifi_ctrl_t;
 
 
@@ -339,15 +360,26 @@ typedef struct {
     bool enabled;
 } public_vaps_data_t;
 
-typedef enum
-{
-    WEI_RFC_NONE  = 0x00,  /* Main WEI RFC disabled                  */
-    WEI_RFC_MAIN  = 0x01,  /* Main WEI RFC enabled                   */
-    WEI_RFC_LQ    = 0x02,  /* Link Quality pillar enabled            */
-    WEI_RFC_GC    = 0x04,  /* Getting Connected pillar enabled       */
-    WEI_RFC_SC    = 0x08,  /* Staying Connected pillar enabled       */
-    WEI_RFC_ALL   = (WEI_RFC_MAIN | WEI_RFC_LQ | WEI_RFC_GC | WEI_RFC_SC)
-} wei_rfc_mask_t;
+/* Delta pushed through the ctrl queue by a WEI rbus Set (field_id indexes
+ * the descriptor table in wifi_ctrl_rbus_handlers.c) so every mutation of
+ * wei_rfc_dml_parameters_t is applied serialized on the ctrl thread.
+ * field_id == -1 means "already applied to the DB-mirror cache by an
+ * external write (e.g. direct OVSDB update); just recompute + notify". */
+typedef struct {
+    int      field_id;
+    bool     bval;
+    uint32_t uval;
+    char     sval[256 + 1];
+    struct wei_rfc_update_completion *completion;
+} wei_rfc_field_update_t;
+
+typedef struct wei_rfc_update_completion {
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+    bool done;
+    int status;
+} wei_rfc_update_completion_t;
+
 void process_mgmt_ctrl_frame_event(frame_data_t *msg, uint32_t msg_length);
 wifi_db_t *get_wifidb_obj();
 wifi_ctrl_t *get_wifictrl_obj();
@@ -361,6 +393,33 @@ UINT getPrivateApFromRadioIndex(UINT radioIndex);
 UINT getApFromRadioIndex(UINT radioIndex, char* vap_prefix);
 CHAR* getVAPName(UINT apIndex);
 BOOL isVapPrivate(UINT apIndex);
+int getRepurposeTargetVapIndex(void);
+bool isVapRepurposeTarget(unsigned int vap_index);
+bool isVapRepurposed(unsigned int vap_index);
+bool isVapPrivateNetwork(unsigned int vap_index);
+#define REPURPOSED_L2NET_RELEASED_FILE "/tmp/.repurposed_l2net_released"
+int init_repurposed_vap_config(void);
+int sync_repurposed_vap_bridge_members(bool repurposed);
+int webconfig_hal_repurposed_vap_apply(wifi_ctrl_t *ctrl, bool enable,
+    const wifi_vap_info_t *vap_config);
+int webconfig_hal_repurposed_vap_force_apply(wifi_ctrl_t *ctrl);
+int webconfig_hal_repurposed_vap_security_apply(wifi_ctrl_t *ctrl, bool wpa2);
+int notify_repurposed_vap_param(wifi_ctrl_t *ctrl, const char *name, bool value);
+int set_repurposed_vap_enable(bool enable);
+void webconf_process_repurposed_vap(const char *enb);
+int encode_repurposed_vap_request(wifi_ctrl_t *ctrl, bool enable, webconfig_subdoc_data_t *data);
+int apply_repurposed_vap_request(bool enable, unsigned int timeout_sec);
+bool repurposed_vap_request_waited(bool enable);
+void repurposed_vap_request_done(bool enable, bool applied);
+bool repurposed_vap_security_resolve(unsigned int vap_index, wifi_vap_security_t *sec,
+    wifi_vap_security_t *original);
+void repurposed_vap_security_saved(unsigned int vap_index, const wifi_vap_security_t *original,
+    const wifi_vap_security_t *applied);
+void repurposed_vap_security_cache_convert(unsigned int vap_index, wifi_vap_security_t *sec);
+bool repurposed_vap_security_locked(unsigned int vap_index);
+bool repurposed_vap_wpa2_get(void);
+int repurposed_vap_security_mode_set(unsigned int vap_index, wifi_security_modes_t mode);
+int publish_repurposed_vap_status(wifi_ctrl_t *ctrl);
 BOOL isVapXhs(UINT apIndex);
 BOOL isVapHotspot(UINT apIndex);
 BOOL isVapHotspotOpen(UINT apIndex);
@@ -396,6 +455,7 @@ wifi_GASConfiguration_t * Get_wifi_gas_conf_object(void);
 wifi_interworking_t * Get_wifi_object_interworking_parameter(uint8_t vap_instance_number);
 wifi_back_haul_sta_t * get_wifi_object_sta_parameter(uint8_t vapIndex);
 rdk_wifi_vap_info_t* get_wifidb_rdk_vap_info(uint8_t vapIndex);
+int get_ap_index_from_clientmac(mac_address_t mac_addr);
 rdk_wifi_vap_info_t* get_wifidb_rdk_vaps(uint8_t radio_index);
 int convert_radio_index_to_radio_name(int index,char *name);
 wifi_global_param_t* get_wifidb_wifi_global_param(void);
@@ -414,6 +474,16 @@ wifi_vap_info_t* get_wifidb_vap_parameters(uint8_t vapIndex);
 wifi_rfc_dml_parameters_t* get_wifi_db_rfc_parameters(void);
 ignite_config_t* get_ignite_config_by_name(char *name);
 wifi_rfc_dml_parameters_t* get_ctrl_rfc_parameters(void);
+wei_rfc_dml_parameters_t* get_wifi_db_wei_rfc_parameters(void);
+wei_rfc_dml_parameters_t* get_ctrl_wei_rfc_parameters(void);
+int wifidb_get_wei_rfc_config(wei_rfc_dml_parameters_t *rfc_info);
+int wifidb_update_wei_rfc_config(wei_rfc_dml_parameters_t *rfc_param);
+void wifidb_init_wei_rfc_config_default(wei_rfc_dml_parameters_t *config);
+/* Implemented in wifi_ctrl_rbus_handlers.c: applies a field delta (if any),
+ * derives Wifi_Rfc_Config.wei_rfc_mask and publishes change-notification
+ * bus events. Invoked from the ctrl-queue dispatcher in
+ * wifi_ctrl_queue_handlers.c on wifi_event_type_wei_rfc_config. */
+void process_wei_rfc_config_update(wei_rfc_field_update_t *upd);
 rdk_wifi_radio_t* find_radio_config_by_index(uint8_t r_index);
 int get_device_config_list(char *d_list, int size, char *str);
 int get_cm_mac_address(char *mac);
@@ -448,15 +518,15 @@ int get_mld_mac_from_link_mac(mac_address_t in_addr, mac_address_t mld_addr);
 void hotspot_timing_start(void);
 void hotspot_timing_stop(void);
 int reboot_device(void* arg);
-#if defined(CONFIG_IEEE80211BE) && !defined(CONFIG_GENERIC_MLO)
+void bus_get_vap_init_parameter(const char *name, unsigned int *ret_val);
+
+#if defined(CONFIG_IEEE80211BE)
 void update_mld_groups(webconfig_subdoc_decoded_data_t *data, char **vap_names,
     unsigned int vap_names_size, wifi_dbg_type_t log_type);
+#if !defined(CONFIG_GENERIC_MLO)
 void update_mlo_rfc_enable(bool init);
-#endif /* CONFIG_IEEE80211BE && !CONFIG_GENERIC_MLO */
-int update_global_cache(wifi_vap_info_map_t *tgt_vap_map, rdk_wifi_vap_info_t *rdk_vap_info);
-#if defined(_PLATFORM_BANANAPI_R4_)
-int update_dml_cache(wifi_ctrl_t *ctrl, webconfig_subdoc_data_t *dml_cache_update_subdoc);
-#endif
+#endif /* !CONFIG_GENERIC_MLO */
+#endif /* CONFIG_IEEE80211BE */
 wifi_vap_info_t *get_mlo_partner_link_by_link_id(wifi_vap_info_t *vapInfo, UINT link_id);
 wifi_mld_common_info_t *get_mld_from_vap_info(wifi_vap_info_t *vap);
 void update_apmld_map(apmld_map_t *apmld_map);

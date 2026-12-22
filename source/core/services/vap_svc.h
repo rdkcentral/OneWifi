@@ -126,6 +126,8 @@ typedef struct {
     unsigned char          new_bss_scan_retry;
     unsigned int           go_to_channel;
     unsigned int           go_to_channel_width;
+    unsigned int new_bss_channel; // channel of the next requested BSSID, 0: channel of the radio
+    bool new_bss_on_channel; // new_bss was requested with its channel: leave the parent only if it is found there
     unsigned int           channel_change_pending_map;
     int                    ext_connect_algo_processor_id;
     int                    ext_scan_result_timeout_handler_id;
@@ -196,6 +198,8 @@ vap_svc_t *get_svc_by_vap_index(wifi_ctrl_t *ctrl, unsigned int vap_index);
 vap_svc_t *get_svc_by_name(wifi_ctrl_t *ct, char *vap_name);
 
 int process_ext_connect_algorithm(vap_svc_t *svc);
+int update_global_cache(wifi_vap_info_map_t *tgt_vap_map, rdk_wifi_vap_info_t *rdk_vap_info);
+int sync_repurposed_vap_acl(unsigned int vap_index, bool apply_to_hal);
 
 #ifdef __cplusplus
 }
