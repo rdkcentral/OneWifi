@@ -2057,6 +2057,11 @@ bool wifi_factory_reset(bool factory_reset_all_vaps)
 
         //clearing wpa3_personal_compatibility mode after wifi restore
         rfc_param->wpa3_compatibility_enable = FALSE;
+        wifi_util_info_print(WIFI_DMCLI, "%s:%d: wifi factory reset: repurposed vap rfc %d -> 0, "
+            "security mode %d -> 0\n", __func__, __LINE__, rfc_param->repurposed_vap_enable,
+            rfc_param->repurposed_vap_security_mode);
+        rfc_param->repurposed_vap_enable = FALSE;
+        rfc_param->repurposed_vap_security_mode = 0;
         get_wifidb_obj()->desc.update_rfc_config_fn(0, rfc_param);
 
         //Update the 2.4Ghz radio AX mode based on the RFC twoG80211axEnable_rfc

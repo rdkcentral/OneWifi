@@ -540,8 +540,8 @@ void upload_single_client_msmt_data(sta_data_t *sta_info)
     avro_value_get_by_name(&optional, "channel_noise_floor_2_4ghz", &drField, NULL);
     avro_value_set_branch(&drField, 1, &optional);
 
-    if((g_harvester_module.inst_msmt.ap_index+1) == 1) //Noise floor for vAP index 1 (2.4GHz)
-    {
+    if (((g_harvester_module.inst_msmt.ap_index + 1) == 1) || // Noise floor for vAP index 1 (2.4GHz)
+        isVapRepurposed(g_harvester_module.inst_msmt.ap_index)) {
         //avro_value_set_int(&optional, (int)(sta_data->dev_stats.cli_SignalStrength - sta_data->dev_stats.cli_SNR));
         avro_value_set_int(&optional, (int)g_harvester_module.radio_data[0]->NoiseFloor);
     }

@@ -55,7 +55,7 @@ static void register_station_mac_impl(const char *str)
 
     size_t slen = strlen(str) + 1;
     int rc = lq_ipc_send(LQ_IPC_MSG_REGISTER_STA, str, 1, slen);
-    wifi_util_info_print(WIFI_APPS,"%s:%d [IPC->REGISTER_STA] lq_ipc_send rc=%d\n",
+    wifi_util_dbg_print(WIFI_APPS,"%s:%d [IPC->REGISTER_STA] lq_ipc_send rc=%d\n",
         __func__, __LINE__, rc);
 
 }
@@ -65,7 +65,7 @@ static void unregister_station_mac_impl(const char *str)
 
     size_t slen = strlen(str) + 1;
     int rc = lq_ipc_send(LQ_IPC_MSG_UNREGISTER_STA, str, 1, slen);
-    wifi_util_info_print(WIFI_APPS,"%s:%d [IPC->UNREGISTER_STA] lq_ipc_send rc=%d\n",
+    wifi_util_dbg_print(WIFI_APPS,"%s:%d [IPC->UNREGISTER_STA] lq_ipc_send rc=%d\n",
         __func__, __LINE__, rc);
 }
 
@@ -75,7 +75,7 @@ static int disconnect_link_stats_impl(stats_arg_t *stats)
 {
     int rc = lq_ipc_send(LQ_IPC_MSG_RAPID_DISCONNECT, stats, 1,
                          sizeof(stats_arg_t));
-    wifi_util_info_print(WIFI_APPS,"%s:%d [IPC->RAPID_DISCONNECT] lq_ipc_send rc=%d\n",
+    wifi_util_dbg_print(WIFI_APPS,"%s:%d [IPC->RAPID_DISCONNECT] lq_ipc_send rc=%d\n",
         __func__, __LINE__, rc);
     return rc;
 }
@@ -85,7 +85,7 @@ static int reinit_link_metrics_impl(server_arg_t *arg)
 {
 
     int rc = lq_ipc_send(LQ_IPC_MSG_REINIT_METRICS, arg, 1,sizeof(server_arg_t));
-    wifi_util_info_print(WIFI_APPS,"%s:%d [IPC->REINIT_METRICS] lq_ipc_send rc=%d\n",
+    wifi_util_dbg_print(WIFI_APPS,"%s:%d [IPC->REINIT_METRICS] lq_ipc_send rc=%d\n",
         __func__, __LINE__, rc);
     return rc;
 }
@@ -95,7 +95,7 @@ static int remove_link_stats_impl(stats_arg_t *stats)
 {
 
     int rc = lq_ipc_send(LQ_IPC_MSG_DISCONNECT, stats, 1,sizeof(stats_arg_t));
-    wifi_util_info_print(WIFI_APPS,"%s:%d [IPC->DISCONNECT] lq_ipc_send rc=%d\n",
+    wifi_util_dbg_print(WIFI_APPS,"%s:%d [IPC->DISCONNECT] lq_ipc_send rc=%d\n",
         __func__, __LINE__, rc);
     return rc;
 }
@@ -105,7 +105,7 @@ static int remove_link_stats_impl(stats_arg_t *stats)
 static int vap_down_link_stats_impl(stats_arg_t *stats)
 {
     int rc = lq_ipc_send(LQ_IPC_MSG_VAP_DOWN, stats, 1, sizeof(stats_arg_t));
-    wifi_util_info_print(WIFI_APPS,"VAP-DOWN-DBG %s:%d [IPC->VAP_DOWN] mac=%s vap=%u rc=%d\n",
+    wifi_util_dbg_print(WIFI_APPS,"VAP-DOWN-DBG %s:%d [IPC->VAP_DOWN] mac=%s vap=%u rc=%d\n",
         __func__, __LINE__, stats->mac_str, stats->vap_index, rc);
     return rc;
 }

@@ -27,7 +27,7 @@
 
 bool vap_svc_is_private(unsigned int vap_index)
 {
-    if (isVapPrivate(vap_index) || isVapXhs(vap_index) || isVapLnf(vap_index)) {
+    if (isVapPrivateNetwork(vap_index) || isVapXhs(vap_index) || isVapLnf(vap_index)) {
         return true;
     }
 
@@ -88,9 +88,10 @@ static int configure_lnf_psk_radius_from_hotspot(wifi_vap_info_t *vap_info)
 int vap_svc_private_update(vap_svc_t *svc, unsigned int radio_index, wifi_vap_info_map_t *map,
     rdk_wifi_vap_info_t *rdk_vap_info)
 {
-    bool enabled;
+    bool enabled, repurposed, converted;
     unsigned int i;
     wifi_vap_info_map_t *p_tgt_vap_map = NULL;
+    wifi_vap_security_t original;
     int ret;
     p_tgt_vap_map = (wifi_vap_info_map_t *) malloc( sizeof(wifi_vap_info_map_t) );
     if (p_tgt_vap_map == NULL) {
@@ -130,7 +131,23 @@ int vap_svc_private_update(vap_svc_t *svc, unsigned int radio_index, wifi_vap_in
 #endif /* _SR213_PRODUCT_REQ_ */
         }
 #endif /* !defined(_PP203X_PRODUCT_REQ_) && !defined(_MERCURY_PRODUCT_REQ_) */
+        repurposed = isVapRepurposeTarget(map->vap_array[i].vap_index) &&
+            (strcmp(map->vap_array[i].repurposed_vap_name, WIFI_REPURPOSED_PRIVATE_2G_NAME) == 0);
+#if defined(_WNXL11BWL_PRODUCT_REQ_)
+        rdk_vap_info[i].exists |= repurposed;
+#endif
         p_tgt_vap_map->vap_array[0].u.bss_info.enabled &= rdk_vap_info[i].exists;
+
+        if (repurposed) {
+            wifi_util_dbg_print(WIFI_CTRL, "%s:%d: vap_index:%d wifi_hal_createVAP with the "
+                "repurposed role: enabled:%d bridge:%s\n", __func__, __LINE__,
+                map->vap_array[i].vap_index, p_tgt_vap_map->vap_array[0].u.bss_info.enabled,
+                p_tgt_vap_map->vap_array[0].bridge_name);
+            sync_repurposed_vap_acl(map->vap_array[i].vap_index, true);
+        }
+
+        converted = repurposed_vap_security_resolve(map->vap_array[i].vap_index,
+            &p_tgt_vap_map->vap_array[0].u.bss_info.security, &original);
 
         ret = wifi_hal_createVAP(radio_index, p_tgt_vap_map);
         if (ret != RETURN_OK) {
@@ -170,12 +187,21 @@ int vap_svc_private_update(vap_svc_t *svc, unsigned int radio_index, wifi_vap_in
         }
         memcpy((unsigned char *)&map->vap_array[i], (unsigned char *)&p_tgt_vap_map->vap_array[0],
                     sizeof(wifi_vap_info_t));
+        if (repurposed) {
+            update_global_cache(p_tgt_vap_map, &rdk_vap_info[i]);
+            sync_repurposed_vap_acl(map->vap_array[i].vap_index, true);
+            continue;
+        }
         get_wifidb_obj()->desc.update_wifi_vap_info_fn(getVAPName(map->vap_array[i].vap_index), &map->vap_array[i],
             &rdk_vap_info[i]);
         get_wifidb_obj()->desc.update_wifi_interworking_cfg_fn(getVAPName(map->vap_array[i].vap_index),
                 &map->vap_array[i].u.bss_info.interworking);
         get_wifidb_obj()->desc.update_wifi_security_config_fn(getVAPName(map->vap_array[i].vap_index),
+            converted ? &original : &map->vap_array[i].u.bss_info.security);
+        if (converted) {
+            repurposed_vap_security_saved(map->vap_array[i].vap_index, &original,
                 &map->vap_array[i].u.bss_info.security);
+        }
 
     }
     free(p_tgt_vap_map);
