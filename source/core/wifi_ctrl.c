@@ -2204,10 +2204,16 @@ bool check_wifi_radio_sched_timeout_active_status_of_radio_index(wifi_ctrl_t *l_
 bool check_wifi_vap_sched_timeout_active_status(wifi_ctrl_t *l_ctrl, BOOL (*cb)(UINT apIndex))
 {
     unsigned int index = 0;
+    unsigned int handler_index = 0;
     wifi_scheduler_id_t  *sched_id = &l_ctrl->wifi_sched_id;
+    wifi_mgr_t *mgr = get_wifimgr_obj();
 
     for (index = 0; index < getTotalNumberVAPs(); index++) {
-        if (cb(index) != FALSE && sched_id->wifi_vap_sched_handler_id[index] != 0) {
+        if (cb(index) == FALSE) {
+            continue;
+        }
+        VAP_ARRAY_INDEX(handler_index, mgr->hal_cap, index);
+        if (sched_id->wifi_vap_sched_handler_id[handler_index] != 0) {
             return true;
         }
     }
