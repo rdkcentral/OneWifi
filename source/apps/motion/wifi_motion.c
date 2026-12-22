@@ -31,6 +31,9 @@
 #include <telemetry_busmessage_sender.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <ctype.h>
+#include <limits.h>
+#include <string.h>
 
 #define UNREFERENCED_PARAMETER(_p_)         (void)(_p_)
 
@@ -1210,13 +1213,23 @@ bus_error_t eventHandler(char *eventName, bus_event_sub_action_t action, int32_t
             __func__, __LINE__, action == bus_event_action_subscribe ? "subscribe" : "unsubscribe",
             eventName, *autoPublish);
 
-    /* %n is only stored when the whole ".data" suffix matched (otherwise consumed stays 0 and eventName[0] != NUL); reject a trailing remainder and non-positive session numbers */
-    int consumed = 0;
-    if ((sscanf(eventName, "Device.WiFi.X_RDK_CSI.%d.data%n", &idx, &consumed) != 1) ||
-        (eventName[consumed] != '\0') || (idx <= 0)) {
+    /* exact "Device.WiFi.X_RDK_CSI.<1..INT_MAX>.data": %d overflow is undefined behaviour (glibc wraps 4294967297 to session 1), so parse with strtol and check the range */
+    const char *csi_prefix = "Device.WiFi.X_RDK_CSI.";
+    size_t csi_prefix_len = strlen(csi_prefix);
+    char *idx_end = NULL;
+    long idx_val = 0;
+    bool valid_name = false;
+
+    if ((strncmp(eventName, csi_prefix, csi_prefix_len) == 0) && isdigit((unsigned char)eventName[csi_prefix_len])) {
+        errno = 0;
+        idx_val = strtol(eventName + csi_prefix_len, &idx_end, 10);
+        valid_name = (errno != ERANGE) && (idx_val >= 1) && (idx_val <= INT_MAX) && (strcmp(idx_end, ".data") == 0);
+    }
+    if (!valid_name) {
         wifi_util_error_print(WIFI_APPS, "%s:%d invalid event name %s\n", __func__, __LINE__, eventName);
         return bus_error_invalid_input;
     }
+    idx = (int)idx_val;
 
     int csi_session = idx;
     csi_session_t *csi_data = (csi_session_t *)get_csi_session_from_session_num(idx);
