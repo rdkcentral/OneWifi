@@ -3886,7 +3886,8 @@ bus_error_t ap_get_handler(char *name, raw_data_t *p_data, bus_user_data_t *user
                     __LINE__);
                 return bus_error_general;
             }
-            wifi_util_error_print(WIFI_CTRL, "%s %d vap index : %u\n", __func__, __LINE__,
+            wifi_util_dbg_print(WIFI_CTRL,
+                "%s %d Using dynamic diagnostic data for vap index : %u\n", __func__, __LINE__,
                 vap_array_index);
             int res = harvester_get_associated_device_info(vap_array_index, harvester_buf);
             if (res < 0) {
