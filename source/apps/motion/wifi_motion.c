@@ -1827,7 +1827,7 @@ int motion_init(wifi_app_t *app, unsigned int create_flag)
     if (rc != bus_error_success) {
         wifi_util_error_print(WIFI_APPS, "%s:%d bus: bus_open_fn open failed for component:%s, rc:%d\n",
             __func__, __LINE__, component_name, rc);
-	queue_destroy(app->data.u.motion.csi_session_queue);
+        queue_destroy(app->data.u.motion.csi_session_queue);
         queue_destroy(app->data.u.motion.csi_data_queue);
         app->data.u.motion.csi_session_queue = NULL;
         app->data.u.motion.csi_data_queue = NULL;
@@ -1837,8 +1837,10 @@ int motion_init(wifi_app_t *app, unsigned int create_flag)
     num_elements = (sizeof(dataElements)/sizeof(bus_data_element_t));
     rc = get_bus_descriptor()->bus_reg_data_element_fn(&app->data.u.motion.handle, dataElements, num_elements); 
     if (rc != bus_error_success) {
-        wifi_util_dbg_print(WIFI_APPS,"%s:%d bus_reg_data_element_fn failed\n", __func__, __LINE__);
-	queue_destroy(app->data.u.motion.csi_session_queue);
+        wifi_util_error_print(WIFI_APPS,"%s:%d bus_reg_data_element_fn failed rc:%d\n", __func__, __LINE__, rc);
+        /* bus_open_fn succeeded above: close the bus handle before leaving */
+        get_bus_descriptor()->bus_close_fn(&app->data.u.motion.handle);
+        queue_destroy(app->data.u.motion.csi_session_queue);
         queue_destroy(app->data.u.motion.csi_data_queue);
         app->data.u.motion.csi_session_queue = NULL;
         app->data.u.motion.csi_data_queue = NULL;
