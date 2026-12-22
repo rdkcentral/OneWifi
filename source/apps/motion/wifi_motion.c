@@ -1839,7 +1839,10 @@ int motion_init(wifi_app_t *app, unsigned int create_flag)
     if (rc != bus_error_success) {
         wifi_util_error_print(WIFI_APPS,"%s:%d bus_reg_data_element_fn failed rc:%d\n", __func__, __LINE__, rc);
         /* bus_open_fn succeeded above: close the bus handle before leaving */
-        get_bus_descriptor()->bus_close_fn(&app->data.u.motion.handle);
+        if (get_bus_descriptor()->bus_close_fn(&app->data.u.motion.handle) == bus_error_success) {
+            /* the closed handle (and is_bus_init) must not stay behind: a later motion_init() retry would see a stale "already open" handle */
+            memset(&app->data.u.motion.handle, 0, sizeof(app->data.u.motion.handle));
+        }
         queue_destroy(app->data.u.motion.csi_session_queue);
         queue_destroy(app->data.u.motion.csi_data_queue);
         app->data.u.motion.csi_session_queue = NULL;
