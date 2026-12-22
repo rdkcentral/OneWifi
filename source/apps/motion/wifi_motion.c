@@ -1210,7 +1210,10 @@ bus_error_t eventHandler(char *eventName, bus_event_sub_action_t action, int32_t
             __func__, __LINE__, action == bus_event_action_subscribe ? "subscribe" : "unsubscribe",
             eventName, *autoPublish);
 
-    if (sscanf(eventName, "Device.WiFi.X_RDK_CSI.%d.data", &idx) != 1) {
+    /* %n is only stored when the whole ".data" suffix matched (otherwise consumed stays 0 and eventName[0] != NUL); reject a trailing remainder and non-positive session numbers */
+    int consumed = 0;
+    if ((sscanf(eventName, "Device.WiFi.X_RDK_CSI.%d.data%n", &idx, &consumed) != 1) ||
+        (eventName[consumed] != '\0') || (idx <= 0)) {
         wifi_util_error_print(WIFI_APPS, "%s:%d invalid event name %s\n", __func__, __LINE__, eventName);
         return bus_error_invalid_input;
     }
