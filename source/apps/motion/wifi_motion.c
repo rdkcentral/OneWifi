@@ -1745,6 +1745,11 @@ int motion_init(wifi_app_t *app, unsigned int create_flag)
     uint32_t num_elements = 0;
     char *component_name = "WifiAppsMotion";
 
+    if (app == NULL) {
+        wifi_util_error_print(WIFI_APPS,"%s:%d NULL Pointer \n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
     bus_data_element_t dataElements[] = {
         { WIFI_CSI_TABLE, bus_element_type_table,
             { NULL, NULL, csi_table_addrowhandler, csi_table_removerowhandler, NULL, NULL}, slow_speed, ZERO_TABLE,
@@ -1801,12 +1806,19 @@ int motion_init(wifi_app_t *app, unsigned int create_flag)
     app->data.u.motion.csi_session_queue = queue_create();
     if (app->data.u.motion.csi_session_queue == NULL) {
         wifi_util_error_print(WIFI_APPS, "%s:%d: NULL queue Pointer\n", __func__, __LINE__);
+        queue_destroy(app->data.u.motion.csi_data_queue);
+        app->data.u.motion.csi_data_queue = NULL;
         return RETURN_ERR;
     }
 
     app->data.u.motion.paused = false;
 
     if (app_init(app, create_flag) != 0) {
+        queue_destroy(app->data.u.motion.csi_session_queue);
+        queue_destroy(app->data.u.motion.csi_data_queue);
+        app->data.u.motion.csi_session_queue = NULL;
+        app->data.u.motion.csi_data_queue = NULL;
+
         return RETURN_ERR;
     }
     wifi_util_info_print(WIFI_APPS, "%s:%d: Init Motion\n", __func__, __LINE__);
@@ -1815,6 +1827,10 @@ int motion_init(wifi_app_t *app, unsigned int create_flag)
     if (rc != bus_error_success) {
         wifi_util_error_print(WIFI_APPS, "%s:%d bus: bus_open_fn open failed for component:%s, rc:%d\n",
             __func__, __LINE__, component_name, rc);
+	queue_destroy(app->data.u.motion.csi_session_queue);
+        queue_destroy(app->data.u.motion.csi_data_queue);
+        app->data.u.motion.csi_session_queue = NULL;
+        app->data.u.motion.csi_data_queue = NULL;
         return RETURN_ERR;
     }
 
@@ -1822,6 +1838,11 @@ int motion_init(wifi_app_t *app, unsigned int create_flag)
     rc = get_bus_descriptor()->bus_reg_data_element_fn(&app->data.u.motion.handle, dataElements, num_elements); 
     if (rc != bus_error_success) {
         wifi_util_dbg_print(WIFI_APPS,"%s:%d bus_reg_data_element_fn failed\n", __func__, __LINE__);
+	queue_destroy(app->data.u.motion.csi_session_queue);
+        queue_destroy(app->data.u.motion.csi_data_queue);
+        app->data.u.motion.csi_session_queue = NULL;
+        app->data.u.motion.csi_data_queue = NULL;
+        return RETURN_ERR;
     } else {
         wifi_util_info_print(WIFI_APPS,"%s:%d Apps bus_reg_data_element_fn success\n", __func__, __LINE__);
     }
