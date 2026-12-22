@@ -1914,7 +1914,7 @@ int process_ext_scan_results(vap_svc_t *svc, void *arg)
     wifi_bss_info_t *tmp_bss;
     unsigned int i, num = 0;
     scan_results_t *results;
-    bss_candidate_t *scan_list;
+    bss_candidate_t *scan_list = NULL;
     unsigned int band = 0;
     mac_addr_str_t bssid_str;
     vap_svc_ext_t *ext;
