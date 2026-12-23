@@ -807,7 +807,7 @@ bus_error_t csi_set_handler(char *event_name, raw_data_t *p_data, bus_user_data_
             }
         }
 
-        if (csi_data == NULL) {
+        if ((csi_data == NULL) || (itr >= qcount)) {
             wifi_util_error_print(WIFI_APPS,"%s:%d Could not find entry\n", __func__, __LINE__);
             queue_destroy(local_csi_queue);
             return bus_error_general;
@@ -841,6 +841,12 @@ bus_error_t csi_set_handler(char *event_name, raw_data_t *p_data, bus_user_data_
                 itr = 0;
                 str = strtok_r(str_dup, ",", &cptr);
                 while (str != NULL) {
+                   if (itr >= MAX_NUM_CSI_CLIENTS) {
+                        wifi_util_error_print(WIFI_APPS,"%s:%d client list is big %d\n", __func__, __LINE__, itr + 1);
+                        free(str_dup);
+                        queue_destroy(local_csi_queue);
+                        return bus_error_general;
+                    }
                     str_to_mac_bytes(str, l_client_list[itr]);
                     str = strtok_r(NULL, ",", &cptr);
                     itr++;
