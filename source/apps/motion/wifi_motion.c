@@ -1496,7 +1496,7 @@ void process_csi_data(wifi_app_t *app, wifi_csi_dev_t *csi_dev_data)
     bool mac_found;
     csi_session_t *csi = NULL;
 
-    if (app == NULL) {
+    if (app == NULL || csi_dev_data == NULL) {
         wifi_util_dbg_print(WIFI_APPS,"%s:%d NULL Pointer\n", __func__, __LINE__);
         return;
     }
