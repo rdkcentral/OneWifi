@@ -36,6 +36,18 @@
 
 #define MAX_NAME_LEN 32
 
+typedef struct {
+    uint16_t ErrorCode;
+    char ErrorMsg[128];
+} wifi_validation_error_t;
+
+#ifndef BLOB_EXEC_SUCCESS
+#define BLOB_EXEC_SUCCESS 300
+#endif
+#ifndef VALIDATION_FAILED
+#define VALIDATION_FAILED 307
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

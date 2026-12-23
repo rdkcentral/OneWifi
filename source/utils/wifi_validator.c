@@ -32,7 +32,6 @@
 #include <arpa/inet.h>
 #include <cjson/cJSON.h>
 #include "ctype.h"
-#include "webconfig_framework.h"
 #include "wifi_ctrl.h"
 #include "wifi_util.h"
 #include "wifi_mgr.h"
@@ -51,6 +50,7 @@ bool g_passpoint_RFC;
             (value->valuestring == NULL) || (strcmp(value->valuestring, "") == 0)) {	\
         wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Validation failed for key:%s\n", __func__, __LINE__, key);	\
         if (execRetVal) { \
+            execRetVal->ErrorCode = VALIDATION_FAILED; \
             snprintf(execRetVal->ErrorMsg,sizeof(execRetVal->ErrorMsg)-1, "Missing or Invalid Value for key: %s",key); \
         } \
         return RETURN_ERR;	\
@@ -63,6 +63,7 @@ bool g_passpoint_RFC;
     if ((value == NULL) || (cJSON_IsNumber(value) == false)) {	\
         wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Validation failed for key:%s\n", __func__, __LINE__, key);	\
         if (execRetVal) { \
+            execRetVal->ErrorCode = VALIDATION_FAILED; \
             snprintf(execRetVal->ErrorMsg,sizeof(execRetVal->ErrorMsg)-1, "Missing or Invalid Value for key: %s",key); \
         } \
         return RETURN_ERR;	\
@@ -75,6 +76,7 @@ bool g_passpoint_RFC;
     if ((value == NULL) || (cJSON_IsBool(value) == false)) {	\
         wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Validation failed for key:%s\n", __func__, __LINE__, key);	\
         if (execRetVal) { \
+            execRetVal->ErrorCode = VALIDATION_FAILED; \
             snprintf(execRetVal->ErrorMsg,sizeof(execRetVal->ErrorMsg)-1, "Missing or Invalid Value for key: %s",key); \
         } \
         return RETURN_ERR;	\
@@ -88,6 +90,7 @@ bool g_passpoint_RFC;
     if ((value == NULL) || (cJSON_IsArray(value) == false)) {	\
         wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Validation failed for key:%s\n", __func__, __LINE__, key);	\
         if (execRetVal) { \
+            execRetVal->ErrorCode = VALIDATION_FAILED; \
             snprintf(execRetVal->ErrorMsg,sizeof(execRetVal->ErrorMsg)-1, "Missing or Invalid Value for key: %s",key); \
         } \
         return RETURN_ERR;	\
@@ -101,6 +104,7 @@ bool g_passpoint_RFC;
     if ((value == NULL) || (cJSON_IsObject(value) == false)) {	\
         wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Validation failed for key:%s\n", __func__, __LINE__, key);	\
         if (execRetVal) { \
+            execRetVal->ErrorCode = VALIDATION_FAILED; \
             snprintf(execRetVal->ErrorMsg,sizeof(execRetVal->ErrorMsg)-1, "Missing or Invalid Value for key: %s",key); \
         } \
         return RETURN_ERR;	\
@@ -128,7 +132,7 @@ int validate_ipv6_address(char *ip) {
 
 }
 
-int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRetVal)
+int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, wifi_validation_error_t *execRetVal)
 {
     cJSON *mainEntry = NULL;
     cJSON *anqpElement = NULL;
@@ -148,6 +152,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
     if(!anqp || !vap_info || !execRetVal){
         wifi_util_dbg_print(WIFI_PASSPOINT,"ANQP entry is NULL\n");
         if(execRetVal) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Empty ANQP Entry",sizeof(execRetVal->ErrorMsg)-1);
         }
         cJSON_Delete(passPointStats);
@@ -167,6 +172,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
     validate_param_array(anqpElement,"VenueInfo",anqpList);
     if(cJSON_GetArraySize(anqpList) > 16){
         wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Venue entries cannot be more than 16. Discarding Configuration\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Exceeded Max number of Venue entries",sizeof(execRetVal->ErrorMsg)-1); 
         cJSON_Delete(passPointStats);
         return RETURN_ERR;
@@ -191,6 +197,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
         anqpParam = cJSON_GetObjectItem(anqpEntry,"Name");
         if(strlen(anqpParam->valuestring) > 255){
             wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Venue name cannot be more than 255. Discarding Configuration\n", __func__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid size for Venue name",sizeof(execRetVal->ErrorMsg)-1);
             cJSON_Delete(passPointStats);
             return RETURN_ERR;
@@ -207,7 +214,8 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
 
     validate_param_array(anqpElement,"OI",anqpList);
     if(cJSON_GetArraySize(anqpList) > 32){
-        wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Only 32 OUI supported in RoamingConsortiumANQPElement Data. Discarding Configuration\n", __func__, __LINE__); 
+        wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Only 32 OUI supported in RoamingConsortiumANQPElement Data. Discarding Configuration\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Invalid number of OUIs",sizeof(execRetVal->ErrorMsg)-1);
         cJSON_Delete(passPointStats);
         return RETURN_ERR;
@@ -223,6 +231,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
             ouiStrLen = strlen(anqpParam->valuestring);
             if((ouiStrLen < 6) || (ouiStrLen > 30) || (ouiStrLen % 2)){
                 wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Invalid OUI Length in RoamingConsortiumANQPElement Data. Discarding Configuration\n", __func__, __LINE__);
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid OUI Length",sizeof(execRetVal->ErrorMsg)-1);
                 cJSON_Delete(passPointStats);
                 return RETURN_ERR;
@@ -239,6 +248,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
                 ouiStr[i] -= ('A' - 10);//A=10
             }else{
                 wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Invalid OUI in RoamingConsortiumANQPElement Data. Discarding Configuration\n", __func__, __LINE__);
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid  character in OUI",sizeof(execRetVal->ErrorMsg)-1);
                 cJSON_Delete(passPointStats);
                 return RETURN_ERR;
@@ -271,6 +281,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
     validate_param_integer(anqpElement,"IPv6AddressType",anqpParam);
     if((0 > anqpParam->valuedouble) || (2 < anqpParam->valuedouble)){
         wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Invalid IPAddressTypeAvailabilityANQPElement. Discarding Configuration\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Invalid IPAddressTypeAvailabilityANQPElement",sizeof(execRetVal->ErrorMsg)-1);
         cJSON_Delete(passPointStats);
         return RETURN_ERR;
@@ -280,6 +291,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
     validate_param_integer(anqpElement,"IPv4AddressType",anqpParam);
     if((0 > anqpParam->valuedouble) || (7 < anqpParam->valuedouble)){
         wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Invalid IPAddressTypeAvailabilityANQPElement. Discarding Configuration\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Invalid IPAddressTypeAvailabilityANQPElement",sizeof(execRetVal->ErrorMsg)-1);
         cJSON_Delete(passPointStats);
         return RETURN_ERR;
@@ -296,6 +308,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
     naiElem->nai_realm_count = cJSON_GetArraySize(anqpList);
     if(naiElem->nai_realm_count > 20) {
         wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Only 20 Realm Entries are supported. Discarding Configuration\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Exceeded max number of Realm entries",sizeof(execRetVal->ErrorMsg)-1);
         cJSON_Delete(passPointStats);
         return RETURN_ERR;
@@ -319,6 +332,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
         validate_param_string(anqpEntry,"Realms",anqpParam);
         if(strlen(anqpParam->valuestring) > 255){
             wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Realm Length cannot be more than 255. Discarding Configuration\n", __func__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Realm Length",sizeof(execRetVal->ErrorMsg)-1);
             cJSON_Delete(passPointStats);
             return RETURN_ERR;
@@ -340,6 +354,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
         eap_method_count = cJSON_GetArraySize(subList);
         if(eap_method_count > 16){
             wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: EAP entries cannot be more than 16. Discarding Configuration\n", __func__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid number of EAP entries in realm",sizeof(execRetVal->ErrorMsg)-1);
             cJSON_Delete(passPointStats);
             return RETURN_ERR;
@@ -362,6 +377,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
             eapBuf->auth_param_count = cJSON_GetArraySize(subList_1);
             if(eapBuf->auth_param_count > 16){
                 wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Auth entries cannot be more than 16. Discarding Configuration\n", __func__, __LINE__);
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid number of Auth entries in EAP Method",sizeof(execRetVal->ErrorMsg)-1);
                 cJSON_Delete(passPointStats);
                 return RETURN_ERR;
@@ -379,6 +395,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
                 subParam_1 = cJSON_GetObjectItem(subEntry_1,"Value");
                 if(!subParam_1){
                     wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Auth Parameter Value not prensent in NAIRealmANQPElement EAP Data. Discarding Configuration\n", __func__, __LINE__);
+                    execRetVal->ErrorCode = VALIDATION_FAILED;
                     strncpy(execRetVal->ErrorMsg, "Auth param missing in RealANQP EAP Data",sizeof(execRetVal->ErrorMsg)-1);  
                     cJSON_Delete(passPointStats);
                     return RETURN_ERR;
@@ -389,6 +406,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
                     authStrLen = strlen(subParam_1->valuestring);
                     if((authStrLen != 2) && (authStrLen != 14)){
                         wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Invalid EAP Value Length in NAIRealmANQPElement Data. Has to be 1 to 7 bytes Long. Discarding Configuration\n", __func__, __LINE__);
+                        execRetVal->ErrorCode = VALIDATION_FAILED;
                         strncpy(execRetVal->ErrorMsg, "Invalid EAP Length in NAIRealmANQPElement Data",sizeof(execRetVal->ErrorMsg)-1);
                         cJSON_Delete(passPointStats);
                         return RETURN_ERR;
@@ -405,6 +423,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
                             authStr[i] -= ('A' - 10);//A=10
                         }else{
                             wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Invalid EAP val in NAIRealmANQPElement Data. Discarding Configuration\n", __func__, __LINE__); 
+                            execRetVal->ErrorCode = VALIDATION_FAILED;
                             strncpy(execRetVal->ErrorMsg, "Invalid EAP value in NAIRealmANQPElement Data",sizeof(execRetVal->ErrorMsg)-1);
                             cJSON_Delete(passPointStats);
                             return RETURN_ERR;
@@ -447,6 +466,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
     next_pos += sizeof(plmnInfoBuf->number_of_plmns);  
     if(plmnInfoBuf->number_of_plmns > 16){
         wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: 3GPP entries cannot be more than 16. Discarding Configuration\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Exceeded max number of 3GPP entries",sizeof(execRetVal->ErrorMsg)-1);
         cJSON_Delete(passPointStats);
         return RETURN_ERR; 
@@ -466,6 +486,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
             copy_string((char*)&mccStr[1], anqpParam->valuestring);
         }else{
             wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Invalid MCC in 3GPPCellularANQPElement Data. Discarding Configuration\n", __func__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid MCC in 3GPP Element",sizeof(execRetVal->ErrorMsg)-1);
             cJSON_Delete(passPointStats);
             return RETURN_ERR;
@@ -479,6 +500,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
             copy_string((char*)&mncStr[1], anqpParam->valuestring);
         }else{
             wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Invalid MNC in 3GPPCellularANQPElement Data. Discarding Configuration\n", __func__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid MNC in 3GPP Element",sizeof(execRetVal->ErrorMsg)-1); 
             cJSON_Delete(passPointStats);
             return RETURN_ERR;
@@ -510,6 +532,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
 
     if(cJSON_GetArraySize(anqpList) > 4){
         wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Only 4 Entries supported in DomainNameANQPElement Data. Discarding Configuration\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Exceeded max no of entries in DomainNameANQPElement Data",sizeof(execRetVal->ErrorMsg)-1);
         cJSON_Delete(passPointStats);
         return RETURN_ERR;
@@ -521,6 +544,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
         validate_param_string(anqpEntry,"Name",anqpParam);
         if(strlen(anqpParam->valuestring) > 255){ 
             wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Domain name length cannot be more than 255. Discarding Configuration\n", __func__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Domain name length",sizeof(execRetVal->ErrorMsg)-1);
             cJSON_Delete(passPointStats);
             return RETURN_ERR;
@@ -551,7 +575,7 @@ int validate_anqp(const cJSON *anqp, wifi_interworking_t *vap_info, pErr execRet
     return RETURN_OK;
 }
 
-int validate_passpoint(const cJSON *passpoint, wifi_interworking_t *vap_info, pErr execRetVal) 
+int validate_passpoint(const cJSON *passpoint, wifi_interworking_t *vap_info, wifi_validation_error_t *execRetVal)
 {
     cJSON *mainEntry = NULL;
     cJSON *anqpElement = NULL;
@@ -572,10 +596,12 @@ int validate_passpoint(const cJSON *passpoint, wifi_interworking_t *vap_info, pE
     if(vap_info->passpoint.enable) {
         if(!g_passpoint_RFC) {
             wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Passpoint cannot be enable when RFC is disabled\n", __func__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "PasspointEnable: Cannot Enable Passpoint. RFC Disabled",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         } else if(vap_info->interworking.interworkingEnabled == FALSE) {
             wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Passpoint cannot be enable when Interworking is disabled\n", __func__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Cannot Enable Passpoint. Interworking Disabled",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -607,6 +633,7 @@ int validate_passpoint(const cJSON *passpoint, wifi_interworking_t *vap_info, pE
 
     if(cJSON_GetArraySize(anqpList) > 16){
         wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: OperatorFriendlyName cannot have more than 16 entiries. Discarding Configuration\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Invalid no of entries in OperatorFriendlyName",sizeof(execRetVal->ErrorMsg)-1);
         return RETURN_ERR;
     }
@@ -619,6 +646,7 @@ int validate_passpoint(const cJSON *passpoint, wifi_interworking_t *vap_info, pE
         validate_param_string(anqpEntry,"LanguageCode",anqpParam);
         if(strlen(anqpParam->valuestring) > 3){
             wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Invalid Language Code. Discarding Configuration\n", __func__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Language Code",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -628,6 +656,7 @@ int validate_passpoint(const cJSON *passpoint, wifi_interworking_t *vap_info, pE
         validate_param_string(anqpEntry,"OperatorName",anqpParam);
         if(strlen(anqpParam->valuestring) > 252){
             wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Invalid OperatorFriendlyName. Discarding Configuration\n", __func__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid OperatorFriendlyName",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -645,6 +674,7 @@ int validate_passpoint(const cJSON *passpoint, wifi_interworking_t *vap_info, pE
     validate_param_array(anqpElement,"ProtoPort",anqpList);
     if(cJSON_GetArraySize(anqpList) > 16){
         wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Connection Capability count cannot be more than 16. Discarding Configuration\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Exceeded max count of Connection Capability", sizeof(execRetVal->ErrorMsg)-1);
         return RETURN_ERR;
     }
@@ -671,6 +701,7 @@ int validate_passpoint(const cJSON *passpoint, wifi_interworking_t *vap_info, pE
     validate_param_array(anqpElement,"Realms",anqpList);
     if(cJSON_GetArraySize(anqpList) > 20){
         wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: NAI Realm count cannot be more than 20. Discarding Configuration\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Exceeded max count of NAI Realm",sizeof(execRetVal->ErrorMsg)-1);
         return RETURN_ERR;
     }
@@ -686,6 +717,7 @@ int validate_passpoint(const cJSON *passpoint, wifi_interworking_t *vap_info, pE
         validate_param_string(anqpEntry,"Name",anqpParam);
         if(strlen(anqpParam->valuestring) > 255){
             wifi_util_dbg_print(WIFI_PASSPOINT, "%s:%d: Invalid NAI Home Realm Name. Discarding Configuration\n", __func__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid NAI Home Realm Name", sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -712,14 +744,15 @@ int validate_passpoint(const cJSON *passpoint, wifi_interworking_t *vap_info, pE
     return RETURN_OK;
 }
 
-static void validation_error_msg(const uint8_t group, const uint8_t type, pErr execRetVal)
+static void validation_error_msg(const uint8_t group, const uint8_t type, wifi_validation_error_t *execRetVal)
 {
     wifi_util_error_print(WIFI_PASSPOINT,"%s:%d: Validation failed for VenueGroup=%d and VenueType=%d\n",
         __func__, __LINE__, group, type);
+    execRetVal->ErrorCode = VALIDATION_FAILED;
     strncpy(execRetVal->ErrorMsg, "Invalid Venue Group and type combination", sizeof(execRetVal->ErrorMsg) - 1);
 }
 
-static int checkVenueParams(const uint8_t venueGroup, const uint8_t venueType, pErr execRetVal)
+static int checkVenueParams(const uint8_t venueGroup, const uint8_t venueType, wifi_validation_error_t *execRetVal)
 {
     switch (venueGroup) {
     case 0:
@@ -802,7 +835,7 @@ static int checkVenueParams(const uint8_t venueGroup, const uint8_t venueType, p
     return RETURN_OK;
 }
 
-int validate_interworking(const cJSON *interworking, wifi_vap_info_t *vap_info, pErr execRetVal)
+int validate_interworking(const cJSON *interworking, wifi_vap_info_t *vap_info, wifi_validation_error_t *execRetVal)
 {
     const cJSON *param, *venue;
     const cJSON *passpoint, *anqp;
@@ -816,6 +849,7 @@ int validate_interworking(const cJSON *interworking, wifi_vap_info_t *vap_info, 
 
     if((!g_interworking_RFC) && (vap_info->u.bss_info.interworking.interworking.interworkingEnabled)) {
         wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Interworking cannot be enable when RFC is disabled\n", __func__, __LINE__);	
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "InterworkingEnable: Cannot Enable Interworking. RFC Disabled",sizeof(execRetVal->ErrorMsg)-1);
         return RETURN_ERR;
     }
@@ -823,7 +857,8 @@ int validate_interworking(const cJSON *interworking, wifi_vap_info_t *vap_info, 
     validate_param_integer(interworking, "AccessNetworkType", param);
     vap_info->u.bss_info.interworking.interworking.accessNetworkType = param->valuedouble;
     if (vap_info->u.bss_info.interworking.interworking.accessNetworkType > 5) {
-        wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Validation failed for AccessNetworkType\n", __func__, __LINE__);	
+        wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Validation failed for AccessNetworkType\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Invalid Access Network type",sizeof(execRetVal->ErrorMsg)-1);
         return RETURN_ERR;
     }
@@ -847,6 +882,7 @@ int validate_interworking(const cJSON *interworking, wifi_vap_info_t *vap_info, 
     copy_string(vap_info->u.bss_info.interworking.interworking.hessid,param->valuestring);
     if (WiFi_IsValidMacAddr(vap_info->u.bss_info.interworking.interworking.hessid) != TRUE) {
         wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Validation failed for HESSID\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Invalid HESSID",sizeof(execRetVal->ErrorMsg)-1);
         return RETURN_ERR;
     }
@@ -892,7 +928,7 @@ int validate_interworking(const cJSON *interworking, wifi_vap_info_t *vap_info, 
     return RETURN_OK;
 }
 
-int early_validate_interworking(const cJSON *interworking, pErr execRetVal)
+int early_validate_interworking(const cJSON *interworking, wifi_validation_error_t *execRetVal)
 {
     const cJSON *param, *venue;
     const cJSON *passpoint, *anqp;
@@ -907,6 +943,7 @@ int early_validate_interworking(const cJSON *interworking, pErr execRetVal)
     if (param->valuedouble > 5) {
         wifi_util_error_print(WIFI_PASSPOINT, "%s:%d: Validation failed for AccessNetworkType=%f\n",
             __func__, __LINE__, param->valuedouble);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Invalid Access Network type",sizeof(execRetVal->ErrorMsg)-1);
         return RETURN_ERR;
     }
@@ -920,6 +957,7 @@ int early_validate_interworking(const cJSON *interworking, pErr execRetVal)
     if (WiFi_IsValidMacAddr(param->valuestring) != TRUE) {
         wifi_util_error_print(WIFI_PASSPOINT,"%s:%d: Validation failed for HESSID=%s\n",
             __func__, __LINE__, param->valuestring);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Invalid HESSID",sizeof(execRetVal->ErrorMsg)-1);
         return RETURN_ERR;
     }
@@ -941,7 +979,7 @@ int early_validate_interworking(const cJSON *interworking, pErr execRetVal)
     return RETURN_OK;
 }
 
-int validate_radius_settings(const cJSON *radius, wifi_vap_info_t *vap_info, pErr execRetVal)
+int validate_radius_settings(const cJSON *radius, wifi_vap_info_t *vap_info, wifi_validation_error_t *execRetVal)
 {
 	const cJSON *param;
 
@@ -956,7 +994,8 @@ int validate_radius_settings(const cJSON *radius, wifi_vap_info_t *vap_info, pEr
 	    copy_string((char *)vap_info->u.bss_info.security.u.radius.ip,param->valuestring);
 	}
     else {
-        wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Validation failed for RadiusServerIPAddr\n", __func__, __LINE__);	
+        wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Validation failed for RadiusServerIPAddr\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Invalid Radius server IP",sizeof(execRetVal->ErrorMsg)-1);
 		return RETURN_ERR;
     }
@@ -985,8 +1024,9 @@ int validate_radius_settings(const cJSON *radius, wifi_vap_info_t *vap_info, pEr
 	}
     else {
         wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Validation failed for SecondaryRadiusServerIPAddr\n", __func__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Invalid Secondary Radius server IP",sizeof(execRetVal->ErrorMsg)-1);
-		return RETURN_ERR;
+	return RETURN_ERR;
     }
 #else
         /* check the INET family and update the radius ip address */
@@ -1011,6 +1051,7 @@ int validate_radius_settings(const cJSON *radius, wifi_vap_info_t *vap_info, pEr
         }
         else {
             wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Validation failed for DasServerIPAddr\n", __func__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Das Server IP Addr",sizeof(execRetVal->ErrorMsg)-1);
                 return RETURN_ERR;
         }
@@ -1068,7 +1109,7 @@ int validate_radius_settings(const cJSON *radius, wifi_vap_info_t *vap_info, pEr
 
 }
 
-int validate_enterprise_security(const cJSON *security, wifi_vap_info_t *vap_info, pErr execRetVal)
+int validate_enterprise_security(const cJSON *security, wifi_vap_info_t *vap_info, wifi_validation_error_t *execRetVal)
 {
 	const cJSON *param;
 
@@ -1081,6 +1122,7 @@ int validate_enterprise_security(const cJSON *security, wifi_vap_info_t *vap_inf
 	if ((strcmp(param->valuestring, "WPA2-Enterprise") != 0) && (strcmp(param->valuestring, "WPA-WPA2-Enterprise") != 0) && (strcmp(param->valuestring, "WPA3-Enterprise") != 0)) {
 		wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Xfinity WiFi VAP security is not WPA2 Eneterprise, value:%s\n", 
 			__func__, __LINE__, param->valuestring);
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid sec mode for hotspot secure vap",sizeof(execRetVal->ErrorMsg)-1); 
 		return RETURN_ERR;
 	}
@@ -1097,6 +1139,7 @@ int validate_enterprise_security(const cJSON *security, wifi_vap_info_t *vap_inf
             strcmp(param->valuestring, "AES+GCMP") != 0) {
             wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: Xfinity WiFi VAP Encrytpion mode is Invalid:%s\n", 
                     __func__, __LINE__, param->valuestring);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid enc mode for hotspot secure vap",sizeof(execRetVal->ErrorMsg)-1);  
             return RETURN_ERR;
         }
@@ -1117,6 +1160,7 @@ int validate_enterprise_security(const cJSON *security, wifi_vap_info_t *vap_inf
              && (strcmp(param->valuestring, "Optional") != 0)) {
                 wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: MFPConfig not valid, value:%s\n",
                         __func__, __LINE__, param->valuestring);
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid  MFPConfig for hotspot secure vap",sizeof(execRetVal->ErrorMsg)-1);
                 return RETURN_ERR;
         }
@@ -1148,7 +1192,7 @@ int validate_enterprise_security(const cJSON *security, wifi_vap_info_t *vap_inf
 	return RETURN_OK;
 }
 
-int validate_personal_security(const cJSON *security, wifi_vap_info_t *vap_info, pErr execRetVal)
+int validate_personal_security(const cJSON *security, wifi_vap_info_t *vap_info, wifi_validation_error_t *execRetVal)
 {
 
         if(!security || !vap_info || !execRetVal){
@@ -1172,6 +1216,7 @@ int validate_personal_security(const cJSON *security, wifi_vap_info_t *vap_info,
 #endif /* CONFIG_IEEE80211BE */
         } else {
             get_wificcsp_obj()->desc.CcspTraceErrorRdkb_fn("WIFI_PASSPOINT, %s: Invalid Encryption method for private vap\n", __FUNCTION__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Encryption method",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -1179,6 +1224,7 @@ int validate_personal_security(const cJSON *security, wifi_vap_info_t *vap_info,
         if ((vap_info->u.bss_info.security.mode == wifi_security_mode_wpa_wpa2_personal) &&
             (vap_info->u.bss_info.security.encr == wifi_encryption_tkip)) {
             get_wificcsp_obj()->desc.CcspTraceErrorRdkb_fn("WIFI_PASSPOINT, %s: Invalid Encryption method combination for private vap\n",__FUNCTION__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Encryption method combinaiton",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -1187,6 +1233,7 @@ int validate_personal_security(const cJSON *security, wifi_vap_info_t *vap_info,
         validate_param_string(security, "Passphrase", param);
 
         if ((strlen(param->valuestring) < MIN_PWD_LEN) || (strlen(param->valuestring) > MAX_PWD_LEN)) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Key passphrase length",sizeof(execRetVal->ErrorMsg)-1);
             get_wificcsp_obj()->desc.CcspTraceErrorRdkb_fn("WIFI_PASSPOINT, %s: Invalid Key passphrase length\n",__FUNCTION__);
             return RETURN_ERR;
@@ -1197,7 +1244,7 @@ int validate_personal_security(const cJSON *security, wifi_vap_info_t *vap_info,
         return RETURN_OK;
 }
 
-int validate_ssid_name(char *ssid_name, pErr execRetVal) 
+int validate_ssid_name(char *ssid_name, wifi_validation_error_t *execRetVal)
 {
     int i =0, ssid_len;
 
@@ -1209,6 +1256,7 @@ int validate_ssid_name(char *ssid_name, pErr execRetVal)
     ssid_len = strlen(ssid_name);
     if ((ssid_len == 0) || (ssid_len > WIFI_MAX_SSID_NAME_LEN)) {
         get_wificcsp_obj()->desc.CcspTraceErrorRdkb_fn("WIFI_PASSPOINT, %s: Invalid SSID size \n",__FUNCTION__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Invalid SSID Size",sizeof(execRetVal->ErrorMsg)-1); 
         return RETURN_ERR;
     }
@@ -1217,6 +1265,7 @@ int validate_ssid_name(char *ssid_name, pErr execRetVal)
     for (i = 0; i < ssid_len; i++) {
         if (!((ssid_name[i] >= ' ') && (ssid_name[i] <= '~'))) {
             get_wificcsp_obj()->desc.CcspTraceErrorRdkb_fn("WIFI_PASSPOINT, %s: Invalid character present in SSID Name \n",__FUNCTION__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid character in SSID",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -1224,7 +1273,7 @@ int validate_ssid_name(char *ssid_name, pErr execRetVal)
     return RETURN_OK;
 }
 
-int validate_xfinity_secure_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr execRetVal)
+int validate_xfinity_secure_vap(const cJSON *vap, wifi_vap_info_t *vap_info, wifi_validation_error_t *execRetVal)
 {
         if(!vap || !vap_info || !execRetVal){
             wifi_util_dbg_print(WIFI_PASSPOINT,"VAP entry is NULL\n");
@@ -1249,7 +1298,7 @@ int validate_xfinity_secure_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pEr
 	return RETURN_OK;
 }
 
-int validate_xfinity_open_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr execRetVal)
+int validate_xfinity_open_vap(const cJSON *vap, wifi_vap_info_t *vap_info, wifi_validation_error_t *execRetVal)
 {
         const cJSON *security, *param, *interworking;
         
@@ -1258,6 +1307,7 @@ int validate_xfinity_open_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr 
         validate_param_string(security, "Mode", param);
         if ((strcmp(param->valuestring, "None") != 0) && (strcmp(param->valuestring, "Enhanced-Open") != 0)) {
             wifi_util_error_print(WIFI_WEBCONFIG, "[%s] Passed Xfinity open security %s is invalid \n", __FUNCTION__,param->valuestring);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid security for hotspot open vap",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -1281,6 +1331,7 @@ int validate_xfinity_open_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr 
              && (strcmp(param->valuestring, "Optional") != 0)) {
                 wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: MFPConfig not valid, value:%s\n",
                         __func__, __LINE__, param->valuestring);
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid  MFPConfig for hotspot secure vap",sizeof(execRetVal->ErrorMsg)-1);
                 return RETURN_ERR;
         }
@@ -1313,6 +1364,7 @@ int validate_xfinity_open_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr 
 
         if (vap_info->u.bss_info.interworking.passpoint.enable) {
             get_wificcsp_obj()->desc.CcspTraceErrorRdkb_fn("WIFI_PASSPOINT, [%s] Passpoint cannot be enabled on hotspot open vap\n", __FUNCTION__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Passpoint cannot be enabled on hotspot open vap",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -1320,7 +1372,7 @@ int validate_xfinity_open_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr 
 	return RETURN_OK;
 }
 
-int validate_private_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr execRetVal)
+int validate_private_vap(const cJSON *vap, wifi_vap_info_t *vap_info, wifi_validation_error_t *execRetVal)
 {
         const cJSON *security, *param, *interworking;
 
@@ -1345,6 +1397,7 @@ int validate_private_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr execR
 #endif
         } else {
             get_wificcsp_obj()->desc.CcspTraceErrorRdkb_fn("WIFI_PASSPOINT, %s: Invalid Authentication mode for private vap", __FUNCTION__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Authentication mode for private vap",sizeof(execRetVal->ErrorMsg)-1);  
             return RETURN_ERR;
         }
@@ -1357,6 +1410,7 @@ int validate_private_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr execR
              && (strcmp(param->valuestring, "Optional") != 0)) {
                 wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: MFPConfig not valid, value:%s\n",
                         __func__, __LINE__, param->valuestring);
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid  MFPConfig for hotspot secure vap",sizeof(execRetVal->ErrorMsg)-1);
                 return RETURN_ERR;
         }
@@ -1389,6 +1443,7 @@ int validate_private_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr execR
 
         if (vap_info->u.bss_info.interworking.passpoint.enable) {
             get_wificcsp_obj()->desc.CcspTraceErrorRdkb_fn("WIFI_PASSPOINT, [%s] Passpoint cannot be enabled on private vap\n", __FUNCTION__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Passpoint cannot be enabled on private vap",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -1396,7 +1451,7 @@ int validate_private_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr execR
 	return RETURN_OK;
 }
 
-int validate_xhome_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr execRetVal)
+int validate_xhome_vap(const cJSON *vap, wifi_vap_info_t *vap_info, wifi_validation_error_t *execRetVal)
 {
         const cJSON *security, *param, *interworking;
 
@@ -1422,6 +1477,7 @@ int validate_xhome_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr execRet
 #endif
         } else {
             get_wificcsp_obj()->desc.CcspTraceErrorRdkb_fn("WIFI_PASSPOINT, %s: Invalid Authentication mode for vap %s", __FUNCTION__, vap_info->vap_name);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg,"Invalid Authentication mode for xhome vap",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -1433,6 +1489,7 @@ int validate_xhome_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr execRet
              && (strcmp(param->valuestring, "Optional") != 0)) {
                 wifi_util_dbg_print(WIFI_PASSPOINT,"%s:%d: MFPConfig not valid, value:%s\n",
                         __func__, __LINE__, param->valuestring);
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid  MFPConfig for hotspot secure vap",sizeof(execRetVal->ErrorMsg)-1);
                 return RETURN_ERR;
         }
@@ -1465,6 +1522,7 @@ int validate_xhome_vap(const cJSON *vap, wifi_vap_info_t *vap_info, pErr execRet
 
         if (vap_info->u.bss_info.interworking.passpoint.enable) {
             get_wificcsp_obj()->desc.CcspTraceErrorRdkb_fn("WIFI_PASSPOINT, [%s] Passpoint cannot be enabled on private vap\n", __FUNCTION__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Passpoint cannot be enabled on private vap",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -1491,7 +1549,7 @@ int validate_contry_code(wifi_countrycode_type_t *contry_code, char *contry)
     return RETURN_ERR;
 }
 
-int validate_vap(const cJSON *vap, wifi_vap_info_t *vap_info, wifi_platform_property_t *wifi_prop, pErr execRetVal)
+int validate_vap(const cJSON *vap, wifi_vap_info_t *vap_info, wifi_platform_property_t *wifi_prop, wifi_validation_error_t *execRetVal)
 {
 	const cJSON  *param;
 	int ret=RETURN_OK;
@@ -1577,6 +1635,7 @@ int validate_vap(const cJSON *vap, wifi_vap_info_t *vap_info, wifi_platform_prop
         vap_info->u.bss_info.mac_filter_mode = param->valuedouble;
 	if ((vap_info->u.bss_info.mac_filter_mode < 0) || (vap_info->u.bss_info.mac_filter_mode > 1)) {
                 wifi_util_dbg_print(WIFI_PASSPOINT,"Invalid wifi vap mac filter mode, should be between 0 and 1\n");
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid wifi vap mac filter mode: 0..1",sizeof(execRetVal->ErrorMsg)-1);
                 return RETURN_ERR;
         }
@@ -1651,6 +1710,7 @@ int validate_vap(const cJSON *vap, wifi_vap_info_t *vap_info, wifi_platform_prop
 
     else {
                 wifi_util_dbg_print(WIFI_PASSPOINT,"%s %d Validation failed: Invalid vap name",__FUNCTION__, __LINE__);
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid vap name",sizeof(execRetVal->ErrorMsg)-1);
 		return RETURN_ERR;
 	}
@@ -1661,7 +1721,7 @@ int validate_vap(const cJSON *vap, wifi_vap_info_t *vap_info, wifi_platform_prop
 	return ret;
 }
 
-int validate_wifi_global_config(const cJSON *global_cfg, wifi_global_param_t *global_info, pErr execRetVal)
+int validate_wifi_global_config(const cJSON *global_cfg, wifi_global_param_t *global_info, wifi_validation_error_t *execRetVal)
 {
     if(!global_cfg || !execRetVal){
         wifi_util_dbg_print(WIFI_PASSPOINT,"wifi global entry is NULL\n");
@@ -1835,7 +1895,7 @@ int validate_wifi_global_config(const cJSON *global_cfg, wifi_global_param_t *gl
     return RETURN_OK;
 }
 
-int validate_gas_config(const cJSON *gas, wifi_GASConfiguration_t *gas_info, pErr execRetVal)
+int validate_gas_config(const cJSON *gas, wifi_GASConfiguration_t *gas_info, wifi_validation_error_t *execRetVal)
 {
         if(!gas || !gas_info || !execRetVal){
             wifi_util_dbg_print(WIFI_PASSPOINT,"GAS entry is NULL\n");
@@ -1848,6 +1908,7 @@ int validate_gas_config(const cJSON *gas, wifi_GASConfiguration_t *gas_info, pEr
         gas_info->AdvertisementID = param->valuedouble;
         if (gas_info->AdvertisementID != 0) { //ANQP
             wifi_util_dbg_print(WIFI_PASSPOINT,"Invalid Configuration. Only Advertisement ID 0 - ANQP is Supported\n");
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid AdvertisementId. Only ANQP(0) Supported",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -1861,6 +1922,7 @@ int validate_gas_config(const cJSON *gas, wifi_GASConfiguration_t *gas_info, pEr
         gas_info->ResponseTimeout = param->valuedouble;
         if ((gas_info->ResponseTimeout < 1000) || (gas_info->ResponseTimeout > 65535)) {
             wifi_util_dbg_print(WIFI_PASSPOINT,"Invalid Configuration. ResponseTimeout should be between 1000 and 65535\n");
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid RespTimeout 1000..65535",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -1870,6 +1932,7 @@ int validate_gas_config(const cJSON *gas, wifi_GASConfiguration_t *gas_info, pEr
         gas_info->ComeBackDelay = param->valuedouble;
         if (gas_info->ComeBackDelay > 65535) {
             wifi_util_dbg_print(WIFI_PASSPOINT,"Invalid Configuration. ComeBackDelay should be between 0 and 65535\n");
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid ComebackDelay 0..65535",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -1883,6 +1946,7 @@ int validate_gas_config(const cJSON *gas, wifi_GASConfiguration_t *gas_info, pEr
         gas_info->QueryResponseLengthLimit = param->valuedouble;
         if ((gas_info->QueryResponseLengthLimit < 1) || (gas_info->QueryResponseLengthLimit > 127)) {
             wifi_util_dbg_print(WIFI_PASSPOINT,"Invalid Configuration. QueryResponseLengthLimit should be between 1 and 127\n");
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid QueryRespLengthLimit 1..127",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -1964,7 +2028,7 @@ int validate_wifi_channel(wifi_freq_bands_t wifi_band, UINT *wifi_radio_channel,
     return RETURN_OK;
 }
 
-int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radio_info, wifi_vap_info_map_t *vap_map,  wifi_radio_feature_param_t *wifi_radio_feat_info, pErr execRetVal)
+int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radio_info, wifi_vap_info_map_t *vap_map,  wifi_radio_feature_param_t *wifi_radio_feat_info, wifi_validation_error_t *execRetVal)
 {
     static const unsigned int channelWidthFirst = WIFI_CHANNELBANDWIDTH_20MHZ;
 #ifdef CONFIG_IEEE80211BE
@@ -1990,6 +2054,7 @@ int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radi
         wifi_radio_info->band = param->valuedouble;
                 if ((wifi_radio_info->band < 0) || (wifi_radio_info->band > 0x20)) {
                 wifi_util_dbg_print(WIFI_PASSPOINT,"Invalid wifi radio band configuration, should be between 0 and 0x20\n");
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid wifi radio band config 0..0x20",sizeof(execRetVal->ErrorMsg)-1);
                 return RETURN_ERR;
         }
@@ -2015,6 +2080,7 @@ int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radi
 	ret = validate_wifi_channel(wifi_radio_info->band, &wifi_radio_channel, param->valuedouble);
 		if (ret != RETURN_OK) {
 		wifi_util_dbg_print(WIFI_PASSPOINT,"Invalid wifi radio channel configuration\n");
+                execRetVal->ErrorCode = VALIDATION_FAILED;
 		strncpy(execRetVal->ErrorMsg, "Invalid wifi radio channel config",sizeof(execRetVal->ErrorMsg)-1);
 		return RETURN_ERR;
 	}
@@ -2041,6 +2107,7 @@ int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radi
             
             if(num_of_channel != wifi_radio_info->numSecondaryChannels) {
                     wifi_util_dbg_print(WIFI_PASSPOINT,"number of secondary channels and secondary chaneel list not match\n");
+                    execRetVal->ErrorCode = VALIDATION_FAILED;
                     strncpy(execRetVal->ErrorMsg, "Invalid Secondary channel list",sizeof(execRetVal->ErrorMsg)-1);
                     return RETURN_ERR;
             }
@@ -2052,6 +2119,7 @@ int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radi
 
     if ((wifi_radio_info->channelWidth < channelWidthFirst) || (wifi_radio_info->channelWidth > channelWidthLast)) {
 		wifi_util_dbg_print(WIFI_PASSPOINT,"Invalid wifi radio channelWidth configuration, should be between 0 and 4\n");
+                execRetVal->ErrorCode = VALIDATION_FAILED;
 		snprintf(execRetVal->ErrorMsg, sizeof(execRetVal->ErrorMsg), "Invalid wifi radio channelWidth config %d..%d", channelWidthFirst, channelWidthLast);
 		return RETURN_ERR;
 	}
@@ -2060,6 +2128,7 @@ int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radi
 	validate_param_integer(wifi, "HwMode", param);
         if (validate_wifi_hw_variant(wifi_radio_info->band, param->valuedouble) != RETURN_OK) {
             wifi_util_dbg_print(WIFI_PASSPOINT, "Invalid wifi radio hardware mode [%f] configuration\n", param->valuedouble);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid wifi radio hardware mode config",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }
@@ -2074,6 +2143,7 @@ int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radi
         ret = validate_contry_code(&contry_code, param->valuestring);
 	if (ret != RETURN_OK) {
                 wifi_util_dbg_print(WIFI_PASSPOINT,"Invalid wifi radio contry code\n");
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid wifi radio code",sizeof(execRetVal->ErrorMsg)-1);
                 return RETURN_ERR;
         }
@@ -2200,6 +2270,7 @@ int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radi
             if (tid_val != FALSE && tid_val != TRUE) {
                 wifi_util_dbg_print(WIFI_PASSPOINT, "Invalid value when parsing AMSDU TID: %d\n",
                     tid_val);
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid AMSDU TID list",
                     sizeof(execRetVal->ErrorMsg) - 1);
                 return RETURN_ERR;
@@ -2214,6 +2285,7 @@ int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radi
         if (tid_idx != MAX_AMSDU_TID) {
             wifi_util_dbg_print(WIFI_PASSPOINT,
                 "Number of AMSDU TIDs decoded does not match required value\n");
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid AMSDU TID list",
                 sizeof(execRetVal->ErrorMsg) - 1);
             return RETURN_ERR;
@@ -2222,7 +2294,7 @@ int validate_radio_vap(const cJSON *wifi, wifi_radio_operationParam_t *wifi_radi
     return RETURN_OK;
 }
 
-int validate_wifi_config(const cJSON *wifi, wifi_global_config_t *wifi_info, pErr execRetVal)
+int validate_wifi_config(const cJSON *wifi, wifi_global_config_t *wifi_info, wifi_validation_error_t *execRetVal)
 {
     const cJSON  *param,*gas_entry;
     int ret;
@@ -2251,7 +2323,7 @@ int validate_wifi_config(const cJSON *wifi, wifi_global_config_t *wifi_info, pEr
     return RETURN_OK;
 }
 
-int wifi_validate_config(const cJSON *root_json, wifi_global_config_t *wifi_config, wifi_vap_info_map_t *vap_map, wifi_radio_operationParam_t *radio_vap_map, wifi_radio_feature_param_t *radio_feat_map, char *num_of_radio, wifi_platform_property_t *wifi_prop, pErr execRetVal)
+int wifi_validate_config(const cJSON *root_json, wifi_global_config_t *wifi_config, wifi_vap_info_map_t *vap_map, wifi_radio_operationParam_t *radio_vap_map, wifi_radio_feature_param_t *radio_feat_map, char *num_of_radio, wifi_platform_property_t *wifi_prop, wifi_validation_error_t *execRetVal)
 {
     const cJSON *wifi, *radio_vaps, *radio_vap, *param_vap, *param_radio;
     int num_radio;
@@ -2270,6 +2342,7 @@ int wifi_validate_config(const cJSON *root_json, wifi_global_config_t *wifi_conf
     wifi = cJSON_GetObjectItem(root_json, "WifiConfig");
     if (wifi == NULL) {
         wifi_util_dbg_print(WIFI_PASSPOINT, "%s %d Getting WifiConfig json objet fail\n",__FUNCTION__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg,"WifiConfig object get fail",sizeof(execRetVal->ErrorMsg)-1);
 	//cJSON_Delete(root_json);
         err = cJSON_GetErrorPtr();
@@ -2288,6 +2361,7 @@ int wifi_validate_config(const cJSON *root_json, wifi_global_config_t *wifi_conf
      radio_vaps = cJSON_GetObjectItem(root_json, "WifiRadioConfig");
      if (radio_vaps == NULL) {
                 get_wificcsp_obj()->desc.CcspTraceErrorRdkb_fn("WIFI_PASSPOINT, %s: Getting WifiRadioConfig json objet fail\n",__FUNCTION__);
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg,"WifiRadioConfig object get fail",sizeof(execRetVal->ErrorMsg)-1);
 //                cJSON_Delete(root_json);
                 err = cJSON_GetErrorPtr();
@@ -2322,6 +2396,7 @@ int wifi_validate_config(const cJSON *root_json, wifi_global_config_t *wifi_conf
     param = cJSON_GetObjectItem(root_json, "WifiVapConfig");
     if (param == NULL) {
         wifi_util_dbg_print(WIFI_PASSPOINT,"%s %d  Getting WifiVapConfig json objet fail\n",__FUNCTION__, __LINE__);
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg,"WifiVapConfig object get fail",sizeof(execRetVal->ErrorMsg)-1);
         err = cJSON_GetErrorPtr();
         if (err) {
@@ -2341,6 +2416,7 @@ int wifi_validate_config(const cJSON *root_json, wifi_global_config_t *wifi_conf
 
         if (validate_vap(vap, &vap_map[radio_index].vap_array[vap_array_index], wifi_prop, execRetVal) != RETURN_OK) {
             wifi_util_dbg_print(WIFI_PASSPOINT,"%s %d validate vap failure \n",__FUNCTION__, __LINE__);
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "validate vap failure",sizeof(execRetVal->ErrorMsg)-1);
             return RETURN_ERR;
         }

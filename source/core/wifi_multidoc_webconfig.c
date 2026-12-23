@@ -60,6 +60,7 @@ size_t webconf_timeout_handler(size_t numOfEntries)
     return (numOfEntries * 90);
 }
 
+#ifdef ONEWIFI_RDKB_APP_SUPPORT
 static int webconf_rollback_handler(void)
 {
     //TODO: what should rollback handler do in the context of OneWifi
@@ -69,7 +70,6 @@ static int webconf_rollback_handler(void)
 }
 
 
-#ifdef ONEWIFI_RDKB_APP_SUPPORT
 /* local functions */
 static int decode_ssid_blob(wifi_vap_info_t *vap_info, cJSON *ssid,bool managed_wifi, pErr execRetVal);
 static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr execRetVal);
@@ -121,6 +121,7 @@ pErr webconf_config_handler(void *blob)
 
     memset(exec_ret_val,0,(sizeof(Err)));
     exec_ret_val->ErrorCode = BLOB_EXEC_SUCCESS;
+    exec_ret_val->ErrorMsg[0] = '\0';
 
     // push blob to ctrl queue
     push_event_to_ctrl_queue(blob, strlen(blob), wifi_event_type_webconfig, wifi_event_webconfig_set_data_webconfig, NULL);
@@ -150,6 +151,7 @@ static int validate_private_home_security_param(char *mode_enabled, char *encryp
         strcmp(encryption_method, "AES+TKIP") != 0)) {
         wifi_util_error_print(WIFI_CTRL,"%s: Invalid Encryption Method \n",__FUNCTION__);
         if (execRetVal) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg,"Invalid Encryption Method",sizeof(execRetVal->ErrorMsg)-1);
         }
         return RETURN_ERR;
@@ -160,6 +162,7 @@ static int validate_private_home_security_param(char *mode_enabled, char *encryp
         (strcmp(encryption_method, "AES+TKIP") != 0 && strcmp(encryption_method, "AES") != 0)) {
          wifi_util_error_print(WIFI_CTRL,"%s: Invalid Encryption Security Combination\n",__FUNCTION__);
         if (execRetVal) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg,"Invalid Encryption Security Combination",sizeof(execRetVal->ErrorMsg)-1);
         }
      return RETURN_ERR;
@@ -172,6 +175,7 @@ static int validate_private_home_security_param(char *mode_enabled, char *encryp
         strcmp(encryption_method, "AES") != 0) {
         wifi_util_error_print(WIFI_CTRL,"%s: Invalid Encryption Security Combination\n",__FUNCTION__);
         if (execRetVal) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg,"Invalid Encryption Security Combination",sizeof(execRetVal->ErrorMsg)-1);
         }
         return RETURN_ERR;
@@ -181,6 +185,7 @@ static int validate_private_home_security_param(char *mode_enabled, char *encryp
         wifi_util_error_print(WIFI_CTRL, "%s:%d RFC for WPA3-Personal-Compatibility is not enabled \n",
             __func__, __LINE__);
         if (execRetVal) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg,"Invalid Security Mode, RFC for WPA3-Personal-Compatibility is not enabled\n",sizeof(execRetVal->ErrorMsg)-1);
         }
         return RETURN_ERR;
@@ -190,6 +195,7 @@ static int validate_private_home_security_param(char *mode_enabled, char *encryp
         wifi_util_error_print(WIFI_CTRL, "%s:%d Device does not support WPA3-Personal-Compatibility for 6GHz\n",
             __func__, __LINE__);
         if (execRetVal) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg,"Invalid Security Mode, Device does not support WPA3-Personal-Compatibility for 6GHz\n",sizeof(execRetVal->ErrorMsg)-1);
         }
         return RETURN_ERR;
@@ -207,6 +213,7 @@ static int validate_private_home_ssid_param(char *ssid_name, pErr execRetVal)
     ssid_len = strlen(ssid_name);
     if ((ssid_len == 0) || (ssid_len > MAX_SSID_NAME_LEN)) {
         if (execRetVal) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg,"Invalid SSID string size",sizeof(execRetVal->ErrorMsg)-1);
         }
         wifi_util_error_print(WIFI_CTRL,"%s: Invalid SSID size for ssid_name %s \n",__FUNCTION__, ssid_name);
@@ -217,6 +224,7 @@ static int validate_private_home_ssid_param(char *ssid_name, pErr execRetVal)
         if (!((ssid_name[i] >= ' ') && (ssid_name[i] <= '~'))) {
             wifi_util_error_print(WIFI_CTRL,"%s: Invalid character present in SSID \n",__FUNCTION__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg,"Invalid character in SSID",sizeof(execRetVal->ErrorMsg)-1);
             }
             return RETURN_ERR;
@@ -316,6 +324,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"Passphrase\" for VAP %s\n", __func__,
                 vap_info->vap_name);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid Passphrase",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -327,6 +336,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
             wifi_util_error_print(WIFI_CTRL, "%s: Passphrase value is NULL for VAP %s\n", __func__,
                 vap_info->vap_name);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid Passphrase",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -338,6 +348,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
             wifi_util_error_print(WIFI_CTRL, "%s: Invalid Passphrase length %d for %s\n", __func__,
                 pass_len, vap_info->vap_name);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid Passphrase",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -352,6 +363,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
     if (!param) {
         wifi_util_error_print(WIFI_CTRL, "%s: missing \"EncryptionMethod\"\n", __func__);
         if (execRetVal) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Encryption Method",
                 sizeof(execRetVal->ErrorMsg) - 1);
         }
@@ -372,6 +384,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
     } else {
         wifi_util_error_print(WIFI_CTRL, "%s: unknown \"EncryptionMethod\n: %s\n", __func__, value);
         if (execRetVal) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Encryption Method",
                 sizeof(execRetVal->ErrorMsg) - 1);
         }
@@ -386,6 +399,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
     if (!param) {
         wifi_util_error_print(WIFI_CTRL, "%s: missing \"ModeEnabled\"\n", __func__);
         if (execRetVal) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Security Mode",
                 sizeof(execRetVal->ErrorMsg) - 1);
         }
@@ -444,6 +458,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
 #endif /* CONFIG_IEEE80211BE */
     } else {
         if (execRetVal) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Security Mode",
                 sizeof(execRetVal->ErrorMsg) - 1);
         }
@@ -456,6 +471,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         wifi_util_error_print(WIFI_CTRL, "%s: Invalid Encryption Security Combination \n",
             __func__);
         if (execRetVal) {
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Invalid Encryption Security Combination",
                 sizeof(execRetVal->ErrorMsg) - 1);
         }
@@ -467,6 +483,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         if (isVapHotspot(vap_info->vap_index)) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"MFPConfig\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid MFPConfig",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -476,6 +493,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         if (!cJSON_IsString(param)) {
             wifi_util_error_print(WIFI_CTRL, "%s: \"MFPConfig\" is not a string\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid MFPConfig type",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -486,6 +504,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         if (value == NULL) {
             wifi_util_error_print(WIFI_CTRL, "%s: \"MFPConfig\" value is NULL\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid MFPConfig",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -503,6 +522,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         } else {
             wifi_util_error_print(WIFI_CTRL, "%s: unknown \"MFPConfig\": %s\n", __func__, value);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid MFPConfig",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -516,6 +536,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         if (!radius_param) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"RadiusSettings\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid RadiusSettings",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -526,6 +547,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         if (!param) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"RadiusServerIPAddr\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid RadiusServerIPAddr",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -535,6 +557,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         if (!cJSON_IsString(param)) {
             wifi_util_error_print(WIFI_CTRL, "%s: RadiusServerIPAddr is not a string\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid RadiusServerIPAddr",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -544,6 +567,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         if (strlen(param->valuestring) == 0) {
             wifi_util_info_print(WIFI_CTRL, "%s: RadiusServerIPAddr is NULL\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "RadiusServerIPAddr is NULL",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -558,6 +582,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
             wifi_util_error_print(WIFI_CTRL, "%s:%d: Validation failed for RadiusServerIPAddr\n",
                 __func__, __LINE__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid RadiusServerIPAddr",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -571,6 +596,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
                 radius_info->ip.family = wifi_ip_family_ipv6;
             } else {
                 if (execRetVal) {
+                    execRetVal->ErrorCode = VALIDATION_FAILED;
                     strncpy(execRetVal->ErrorMsg, "Invalid RadiusServerIPAddr",
                         sizeof(execRetVal->ErrorMsg) - 1);
                 }
@@ -581,6 +607,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         if (!param) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"RadiusServerPort\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid RadiusServerPort",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -591,6 +618,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
             wifi_util_error_print(WIFI_CTRL, "%s: \"RadiusServerPort\" is not a number\n",
                 __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid RadiusServerPort",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -604,6 +632,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         if (!param) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"RadiusSecret\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid RadiusSecret",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -613,6 +642,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         if (!cJSON_IsString(param)) {
             wifi_util_error_print(WIFI_CTRL, "%s: \"RadiusSecret\" is not a string\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid RadiusSecret",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -623,6 +653,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         wifi_util_info_print(WIFI_CTRL, "   \"RadiusSecret\": <Masked>\n");
         if (value == NULL) {
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "RadiusSecret is NULL",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -635,6 +666,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"SecondaryRadiusServerIPAddr\"\n",
                 __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid SecondaryRadiusServerIPAddr",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -645,6 +677,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
             wifi_util_error_print(WIFI_CTRL, "%s: SecondaryRadiusServerIPAddr is not a string\n",
                 __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid SecondaryRadiusServerIPAddr",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -654,6 +687,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         if (strlen(param->valuestring) == 0) {
             wifi_util_info_print(WIFI_CTRL, "%s: SecondaryRadiusServerIPAddr is NULL\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "SecondaryRadiusServerIPAddr is NULL",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -667,6 +701,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
             wifi_util_error_print(WIFI_WEBCONFIG,
                 "%s:%d: Validation failed for SecondaryRadiusServerIPAddr\n", __func__, __LINE__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid SecondaryRadiusServerIPAddr",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -681,6 +716,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
                 radius_info->s_ip.family = wifi_ip_family_ipv6;
             } else {
                 if (execRetVal) {
+                    execRetVal->ErrorCode = VALIDATION_FAILED;
                     strncpy(execRetVal->ErrorMsg, "Invalid SecondaryRadiusServerIPAddr",
                         sizeof(execRetVal->ErrorMsg) - 1);
                 }
@@ -693,6 +729,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"SecondaryRadiusServerPort\"\n",
                 __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid SecondaryRadiusServerPort",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -703,6 +740,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
             wifi_util_error_print(WIFI_CTRL, "%s: \"SecondaryRadiusServerPort\" is not a number\n",
                 __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid SecondaryRadiusServerPort",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -717,6 +755,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
         if (!param) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"SecondaryRadiusSecret\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid SecondaryRadiusSecret",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -727,6 +766,7 @@ static int decode_security_blob(wifi_vap_info_t *vap_info, cJSON *security, pErr
             wifi_util_error_print(WIFI_CTRL, "%s: \"SecondaryRadiusSecret\" is not a string\n",
                 __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid SecondaryRadiusSecret",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -870,6 +910,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!param) {
             wifi_util_info_print(WIFI_CTRL, "%s: Missing VapName\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing VapName", sizeof(execRetVal->ErrorMsg) - 1);
             }
             continue;
@@ -878,6 +919,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!cJSON_IsString(param)) {
             wifi_util_error_print(WIFI_CTRL, "%s: \"VapName\" is not string\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid Vapname", sizeof(execRetVal->ErrorMsg) - 1);
             }
             return RETURN_ERR;
@@ -888,6 +930,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (radio_index == UINT_MAX) {
             wifi_util_error_print(WIFI_CTRL, "%s:%d radio_index is -1\n", __func__, __LINE__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "radio_index is -1", sizeof(execRetVal->ErrorMsg) - 1);
             }
             return RETURN_ERR;
@@ -898,6 +941,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (vap_array_index == UINT_MAX) {
             wifi_util_error_print(WIFI_CTRL, "%s:%d vap_array_index is -1\n", __func__, __LINE__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "vap_array_index is -1", sizeof(execRetVal->ErrorMsg) - 1);
             }
             return RETURN_ERR;
@@ -913,6 +957,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
             wifi_util_error_print(WIFI_CTRL, "%s: missing SSID for vap %s\n", __func__,
                 vap_info->vap_name);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing SSID", sizeof(execRetVal->ErrorMsg) - 1);
             }
             return RETURN_ERR;
@@ -921,6 +966,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!cJSON_IsString(param)) {
             wifi_util_error_print(WIFI_CTRL, "%s: \"SSID\" is not string\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid SSID", sizeof(execRetVal->ErrorMsg) - 1);
             }
             return RETURN_ERR;
@@ -929,6 +975,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (validate_private_home_ssid_param(param->valuestring, execRetVal) != RETURN_OK) {
             wifi_util_error_print(WIFI_CTRL, "SSID validation failed\n");
             if (execRetVal && strlen(execRetVal->ErrorMsg) == 0) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid SSID", sizeof(execRetVal->ErrorMsg) - 1);
             }
             return RETURN_ERR;
@@ -941,6 +988,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!param) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"Enable\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing Enable", sizeof(execRetVal->ErrorMsg) - 1);
             }
             return RETURN_ERR;
@@ -949,6 +997,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!cJSON_IsBool(param)) {
             wifi_util_error_print(WIFI_CTRL, "%s: \"Enable\" is not boolean\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid Enable", sizeof(execRetVal->ErrorMsg) - 1);
             }
             return RETURN_ERR;
@@ -967,6 +1016,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"SSIDAdvertisementEnabled\"\n",
                 __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing SSIDAdvertisementEnabled",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -977,6 +1027,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
             wifi_util_error_print(WIFI_CTRL, "%s: \"SSIDAdvertisementEnabled\" is not boolean\n",
                 __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid SSIDAdvertisementEnabled",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -991,6 +1042,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!param) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"BssMaxNumSta\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing BssMaxNumSta",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1000,6 +1052,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!cJSON_IsNumber(param)) {
             wifi_util_error_print(WIFI_CTRL, "%s: \"BssMaxNumSta\" is not a number\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid BssMaxNumSta",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1013,6 +1066,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!param) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"IsolationEnable\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing IsolationEnable",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1022,6 +1076,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!cJSON_IsBool(param)) {
             wifi_util_error_print(WIFI_CTRL, "%s: \"IsolationEnable\" is not boolean\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid IsolationEnable",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1037,6 +1092,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"ManagementFramePowerControl\"\n",
                 __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing ManagementFramePowerControl",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1047,6 +1103,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
             wifi_util_error_print(WIFI_CTRL,
                 "%s: \"ManagementFramePowerControl\" is not a number\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid ManagementFramePowerControl",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1061,6 +1118,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!param) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"BSSTransitionActivated\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing BSSTransitionActivated",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1071,6 +1129,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
             wifi_util_error_print(WIFI_CTRL, "%s: \"BSSTransitionActivated\" is not boolean\n",
                 __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid BSSTransitionActivated",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1085,6 +1144,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!param) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"RapidReconnThreshold\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing RapidReconnThreshold",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1095,6 +1155,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
             wifi_util_error_print(WIFI_CTRL, "%s: \"RapidReconnThreshold\" is not a number\n",
                 __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid RapidReconnThreshold",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1109,6 +1170,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!param) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"rapidReconnectEnable\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing rapidReconnectEnable",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1119,6 +1181,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
             wifi_util_error_print(WIFI_CTRL, "%s: \"rapidReconnectEnable\" is not boolean\n",
                 __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid rapidReconnectEnable",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1133,6 +1196,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!param) {
             wifi_util_error_print(WIFI_CTRL, "%s: missing \"VapStatsEnable\"\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing VapStatsEnable",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1142,6 +1206,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (!cJSON_IsBool(param)) {
             wifi_util_error_print(WIFI_CTRL, "%s: \"VapStatsEnable\" is not boolean\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Invalid VapStatsEnable",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1157,6 +1222,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
             wifi_util_error_print(WIFI_CTRL, "%s: Failed to get %s security\n", __func__,
                 vap_info->vap_name);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing Security object",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1167,6 +1233,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
         if (decode_security_blob(vap_info, security_obj, execRetVal) != 0) {
             wifi_util_error_print(WIFI_CTRL, "%s: Failed to decode security blob\n", __func__);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Security object validation failed",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1178,6 +1245,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
             wifi_util_error_print(WIFI_CTRL, "%s:%d: Interworking object not present for %s\n",
                 __FUNCTION__, __LINE__, vap_info->vap_name);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Missing Interworking object",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1190,6 +1258,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
                 "%s:%d: Interworking objects validation failed for %s\n", __FUNCTION__, __LINE__,
                 vap_info->vap_name);
             if (execRetVal) {
+                execRetVal->ErrorCode = VALIDATION_FAILED;
                 strncpy(execRetVal->ErrorMsg, "Interworking objects validation failed",
                     sizeof(execRetVal->ErrorMsg) - 1);
             }
@@ -1206,6 +1275,7 @@ static int update_xfinity_vap_info(cJSON *blob, webconfig_subdoc_data_t *data, p
                 wifi_util_error_print(WIFI_CTRL, "%s:%d: CAC objects validation failed for %s\n",
                     __FUNCTION__, __LINE__, vap_info->vap_name);
                 if (execRetVal) {
+                    execRetVal->ErrorCode = VALIDATION_FAILED;
                     strncpy(execRetVal->ErrorMsg, "VapConnectionControl object validation failed",
                         sizeof(execRetVal->ErrorMsg) - 1);
                 }
@@ -1469,7 +1539,10 @@ static pErr private_home_exec_common_handler(void *blob, const char *vap_prefix,
 
     if (update_vap_info_with_blob_info(blob, NULL, data, vap_prefix, false, execRetVal) != 0) {
         wifi_util_error_print(WIFI_CTRL, "%s: json parse failure\n", __func__);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
+        if (execRetVal->ErrorMsg[0] == '\0') {
+            strncpy(execRetVal->ErrorMsg, "Failed to decode subdoc", sizeof(execRetVal->ErrorMsg) - 1);
+        }
         goto done;
     }
 
@@ -1514,7 +1587,10 @@ static int connected_subdoc_handler(void *blob, void *amenities_blob, char *vap_
 
     if (update_vap_info_with_blob_info(blob, amenities_blob, data, vap_prefix, managed_wifi_enabled, execRetVal) != 0) {
         wifi_util_error_print(WIFI_CTRL, "%s: json parse failure\n", __func__);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
+        if (execRetVal->ErrorMsg[0] == '\0') {
+            strncpy(execRetVal->ErrorMsg, "Failed to decode connected subdoc", sizeof(execRetVal->ErrorMsg) - 1);
+        }
         goto done;
     }
     if (push_blob_data(data, subdoc_type) != RETURN_OK) {
@@ -1583,7 +1659,7 @@ pErr wifi_repurposed_vap_exec_handler(void *blob)
         (request == webconfig_repurposed_vap_unchanged)) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d: %s blob without a boolean %s.Enabled, rejected\n",
             __func__, __LINE__, WIFI_REPURPOSED_VAP_SUBDOC, WIFI_REPURPOSED_VAP_OBJECT);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Invalid " WIFI_REPURPOSED_VAP_OBJECT,
             sizeof(execRetVal->ErrorMsg) - 1);
         goto done;
@@ -1592,7 +1668,7 @@ pErr wifi_repurposed_vap_exec_handler(void *blob)
     if (getRepurposeTargetVapIndex() < 0) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d: no vap to repurpose, %s blob rejected\n", __func__,
             __LINE__, WIFI_REPURPOSED_VAP_SUBDOC);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg,
             WIFI_REPURPOSED_VAP_OBJECT " not supported: no vap to repurpose",
             sizeof(execRetVal->ErrorMsg) - 1);
@@ -1615,7 +1691,7 @@ pErr wifi_repurposed_vap_exec_handler(void *blob)
             webconfig_error_none) {
             wifi_util_error_print(WIFI_CTRL, "%s:%d: %s enable not applicable, rejected\n",
                 __func__, __LINE__, WIFI_REPURPOSED_VAP_SUBDOC);
-            execRetVal->ErrorCode = VALIDATION_FALIED;
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg,
                 WIFI_REPURPOSED_VAP_OBJECT " enable not applicable: no repurposed vap config",
                 sizeof(execRetVal->ErrorMsg) - 1);
@@ -1758,7 +1834,7 @@ pErr wifi_vap_cfg_subdoc_handler(void *data)
     if (data == NULL) {
         wifi_util_error_print(WIFI_CTRL, "%s: Null blob\n", __func__);
         if (execRetVal) {
-            execRetVal->ErrorCode = VALIDATION_FALIED;
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Empty subdoc", sizeof(execRetVal->ErrorMsg) - 1);
         }
         return execRetVal;
@@ -1769,7 +1845,7 @@ pErr wifi_vap_cfg_subdoc_handler(void *data)
         wifi_util_dbg_print(WIFI_WEBCONFIG, "%s: Failed to allocate memory.\n", __FUNCTION__);
         strncpy(execRetVal->ErrorMsg, "Failed to allocate memory",
             sizeof(execRetVal->ErrorMsg) - 1);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         return execRetVal;
     }
 
@@ -1781,7 +1857,7 @@ pErr wifi_vap_cfg_subdoc_handler(void *data)
         free(msg);
         strncpy(execRetVal->ErrorMsg, "Failed  in Decoding multicomp blob",
             sizeof(execRetVal->ErrorMsg) - 1);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         return execRetVal;
     }
 
@@ -1795,7 +1871,7 @@ pErr wifi_vap_cfg_subdoc_handler(void *data)
     if (msgpack_unpack((const char *)msg, (size_t)msg_size, NULL, &msg_z, &msg_obj) !=
         MSGPACK_UNPACK_SUCCESS) {
         msgpack_zone_destroy(&msg_z);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Msg unpack failed", sizeof(execRetVal->ErrorMsg) - 1);
         free(msg);
         wifi_util_error_print(WIFI_CTRL, "%s: Failed to unpack blob\n", __func__);
@@ -1805,7 +1881,7 @@ pErr wifi_vap_cfg_subdoc_handler(void *data)
     char *blob_buf = (char *)malloc(MAX_JSON_BUFSIZE);
     if (blob_buf == NULL) {
         msgpack_zone_destroy(&msg_z);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "blob mem alloc failure", sizeof(execRetVal->ErrorMsg) - 1);
         free(msg);
         wifi_util_error_print(WIFI_CTRL, "%s: malloc failure\n", __func__);
@@ -1814,7 +1890,7 @@ pErr wifi_vap_cfg_subdoc_handler(void *data)
     memset(blob_buf, 0, MAX_JSON_BUFSIZE);
     int json_len = msgpack_object_print_jsonstr(blob_buf, MAX_JSON_BUFSIZE, msg_obj);
     if (json_len <= 0) {
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "json conversion failure", sizeof(execRetVal->ErrorMsg) - 1);
         wifi_util_error_print(WIFI_CTRL, "%s: json conversion failure\n", __func__);
         goto finished;
@@ -1823,7 +1899,7 @@ pErr wifi_vap_cfg_subdoc_handler(void *data)
     // wifi_util_dbg_print(WIFI_CTRL, "%s, blob\n%s\n", __func__, blob_buf);
     cJSON *root = cJSON_Parse(blob_buf);
     if (root == NULL) {
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "json parse failure", sizeof(execRetVal->ErrorMsg) - 1);
         wifi_util_error_print(WIFI_CTRL, "%s: json parse failure\n", __func__);
         cJSON_Delete(root);
@@ -1834,7 +1910,7 @@ pErr wifi_vap_cfg_subdoc_handler(void *data)
     if (vap_blob == NULL) {
         wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Validation failed for key:%s\n", __func__,
             __LINE__, "WifiVapConfig");
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Failed to detach WifiVapConfig",
             sizeof(execRetVal->ErrorMsg) - 1);
         cJSON_Delete(root);
@@ -1874,11 +1950,17 @@ static pErr xfinity_exec_common_handler(cJSON *blob, webconfig_subdoc_type_t sub
     if (update_xfinity_vap_info(blob, data, execRetVal) != RETURN_OK) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d failed to update xfinity VAP info with blob data\n",
             __func__, __LINE__);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
+        if (execRetVal->ErrorMsg[0] == '\0') {
+            strncpy(execRetVal->ErrorMsg, "Failed to update xfinity VAP info",
+                sizeof(execRetVal->ErrorMsg) - 1);
+        }
         goto done;
     }
     if (push_blob_data(data, subdoc_type) != RETURN_OK) {
         execRetVal->ErrorCode = WIFI_HAL_FAILURE;
+        strncpy(execRetVal->ErrorMsg, "Failed to push xfinity subdoc",
+            sizeof(execRetVal->ErrorMsg) - 1);
         wifi_util_error_print(WIFI_CTRL, "%s:%d failed to encode xfinity subdoc\n", __func__,
             __LINE__);
         goto done;
@@ -1886,6 +1968,7 @@ static pErr xfinity_exec_common_handler(cJSON *blob, webconfig_subdoc_type_t sub
     wifi_util_info_print(WIFI_CTRL, "%s:%d Webconfig blob is applied success\n", __func__,
         __LINE__);
     execRetVal->ErrorCode = BLOB_EXEC_SUCCESS;
+    execRetVal->ErrorMsg[0] = '\0';
 
 done:
     free(data);
@@ -1905,6 +1988,7 @@ static pErr create_execRetVal(void)
 
     memset(execRetVal,0,(sizeof(Err)));
     execRetVal->ErrorCode = BLOB_EXEC_SUCCESS;
+    execRetVal->ErrorMsg[0] = '\0';
 
     return execRetVal;
 }
@@ -1934,7 +2018,8 @@ static pErr wifi_ignitewifi_exec_handler(void *blob)
     root = cJSON_Parse((char *)blob);
     if (root == NULL) {
         wifi_util_error_print(WIFI_CTRL, "%s: json parse failure\n", __func__);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
+        strncpy(execRetVal->ErrorMsg, "json parse failure", sizeof(execRetVal->ErrorMsg) - 1);
         goto done;
     }
 
@@ -1942,21 +2027,27 @@ static pErr wifi_ignitewifi_exec_handler(void *blob)
     if (config_array == NULL || !cJSON_IsArray(config_array) ||
         cJSON_GetArraySize(config_array) == 0) {
         wifi_util_error_print(WIFI_CTRL, "%s: IgniteWiFiConfig not present or empty\n", __func__);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
+        strncpy(execRetVal->ErrorMsg, "IgniteWiFiConfig not present or empty",
+            sizeof(execRetVal->ErrorMsg) - 1);
         goto done;
     }
 
     first_item = cJSON_GetArrayItem(config_array, 0);
     if (first_item == NULL) {
         wifi_util_error_print(WIFI_CTRL, "%s:%d: first_item not present\n", __func__, __LINE__);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
+        strncpy(execRetVal->ErrorMsg, "IgniteWiFiConfig entry not present",
+            sizeof(execRetVal->ErrorMsg) - 1);
         goto done;
     }
 
     threshold_obj = cJSON_GetObjectItem(first_item, "LinkQualityThreshold");
     if (threshold_obj == NULL) {
         wifi_util_error_print(WIFI_CTRL, "%s: LinkQualityThreshold not present\n", __func__);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
+        strncpy(execRetVal->ErrorMsg, "LinkQualityThreshold not present",
+            sizeof(execRetVal->ErrorMsg) - 1);
         goto done;
     }
 
@@ -1964,13 +2055,17 @@ static pErr wifi_ignitewifi_exec_handler(void *blob)
         link_quality_threshold = strtod(threshold_obj->valuestring, NULL);
     } else {
         wifi_util_error_print(WIFI_CTRL, "%s: LinkQualityThreshold invalid type\n", __func__);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
+        strncpy(execRetVal->ErrorMsg, "LinkQualityThreshold invalid type",
+            sizeof(execRetVal->ErrorMsg) - 1);
         goto done;
     }
     if (link_quality_threshold < 0.0 || link_quality_threshold > 1.0) {
         wifi_util_error_print(WIFI_CTRL, "%s: LinkQualityThreshold %f out of range [0.0, 1.0]\n",
             __func__, link_quality_threshold);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
+        strncpy(execRetVal->ErrorMsg, "LinkQualityThreshold out of range",
+            sizeof(execRetVal->ErrorMsg) - 1);
         goto done;
     }
 
@@ -1983,6 +2078,8 @@ static pErr wifi_ignitewifi_exec_handler(void *blob)
             "%s:%d malloc failed to allocate webconfig_subdoc_data_t, size %d\n", __func__,
             __LINE__, sizeof(webconfig_subdoc_data_t));
         execRetVal->ErrorCode = WIFI_HAL_FAILURE;
+        strncpy(execRetVal->ErrorMsg, "Failed to allocate webconfig subdoc data",
+            sizeof(execRetVal->ErrorMsg) - 1);
         goto done;
     }
 
@@ -2024,7 +2121,7 @@ pErr webconf_process_managed_subdoc(void* data)
     if(data == NULL) {
         wifi_util_error_print(WIFI_CTRL, "%s: Null blob\n", __func__);
         if (execRetVal) {
-            execRetVal->ErrorCode = VALIDATION_FALIED;
+            execRetVal->ErrorCode = VALIDATION_FAILED;
             strncpy(execRetVal->ErrorMsg, "Empty subdoc", sizeof(execRetVal->ErrorMsg)-1);
         }
         return execRetVal;
@@ -2036,7 +2133,7 @@ pErr webconf_process_managed_subdoc(void* data)
     if (!msg) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s: Failed to allocate memory.\n",__FUNCTION__);
         strncpy(execRetVal->ErrorMsg, "Failed to allocate memory", sizeof(execRetVal->ErrorMsg)-1);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         return execRetVal;
     }
 
@@ -2046,7 +2143,7 @@ pErr webconf_process_managed_subdoc(void* data)
         wifi_util_error_print(WIFI_WEBCONFIG,"%s: Failed in Decoding multicomp blob\n",__FUNCTION__);
         free(msg);
         strncpy(execRetVal->ErrorMsg, "Failed in Decoding multicomp blob", sizeof(execRetVal->ErrorMsg)-1);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
 
         return execRetVal;
     }
@@ -2059,7 +2156,7 @@ pErr webconf_process_managed_subdoc(void* data)
     msgpack_zone_init(&msg_z, MAX_JSON_BUFSIZE);
     if(msgpack_unpack((const char*)msg, (size_t)msg_size, NULL, &msg_z, &msg_obj) != MSGPACK_UNPACK_SUCCESS) {
         msgpack_zone_destroy(&msg_z);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Msg unpack failed", sizeof(execRetVal->ErrorMsg)-1);
         free(msg);
         wifi_util_error_print(WIFI_CTRL, "%s: Failed to unpack blob\n", __func__);
@@ -2069,7 +2166,7 @@ pErr webconf_process_managed_subdoc(void* data)
     char *blob_buf = (char*)malloc(MAX_JSON_BUFSIZE);
     if(blob_buf == NULL) {
         msgpack_zone_destroy(&msg_z);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "blob mem alloc failure", sizeof(execRetVal->ErrorMsg)-1);
         free(msg);
         wifi_util_error_print(WIFI_CTRL, "%s: malloc failure\n", __func__);
@@ -2079,7 +2176,7 @@ pErr webconf_process_managed_subdoc(void* data)
     int json_len = msgpack_object_print_jsonstr(blob_buf, MAX_JSON_BUFSIZE, msg_obj);
     if(json_len <= 0) {
         msgpack_zone_destroy(&msg_z);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "json conversion failure", sizeof(execRetVal->ErrorMsg)-1);
         free(blob_buf);
         free(msg);
@@ -2093,7 +2190,7 @@ pErr webconf_process_managed_subdoc(void* data)
     cJSON *root = cJSON_Parse(blob_buf);
     if(root == NULL) {
         msgpack_zone_destroy(&msg_z);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "json parse failure", sizeof(execRetVal->ErrorMsg)-1);
         free(blob_buf);
         free(msg);
@@ -2103,7 +2200,7 @@ pErr webconf_process_managed_subdoc(void* data)
     cJSON *managed_wifi_enabled = cJSON_GetObjectItem(root, "ManagedWifiEnabled");
     if (managed_wifi_enabled == NULL) {
         msgpack_zone_destroy(&msg_z);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Failed to Get ManagedWifiEnabled", sizeof(execRetVal->ErrorMsg)-1);
         free(blob_buf);
         free(msg);
@@ -2117,7 +2214,7 @@ pErr webconf_process_managed_subdoc(void* data)
     cJSON *amenities_blob = cJSON_DetachItemFromObject(root, "AmenitiesNetworkConfig");
     if (amenities_blob == NULL) {
         msgpack_zone_destroy(&msg_z);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Failed to detach AmenitiesNetworkConfig", sizeof(execRetVal->ErrorMsg)-1);
         free(blob_buf);
         free(msg);
@@ -2129,7 +2226,7 @@ pErr webconf_process_managed_subdoc(void* data)
     cJSON *vap_blob = cJSON_DetachItemFromObject(root, "WifiVapConfig");
     if(vap_blob == NULL) {
         msgpack_zone_destroy(&msg_z);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Failed to detach WifiVapConfig", sizeof(execRetVal->ErrorMsg)-1);
         free(blob_buf);
         free(msg);
@@ -2140,7 +2237,11 @@ pErr webconf_process_managed_subdoc(void* data)
     ret = connected_subdoc_handler(vap_blob, amenities_blob, VAP_PREFIX_LNF_PSK, webconfig_subdoc_type_lnf, connected_wifi_enabled,  execRetVal);
     if (ret != RETURN_OK) {
         msgpack_zone_destroy(&msg_z);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
+        if (execRetVal->ErrorMsg[0] == '\0') {
+            strncpy(execRetVal->ErrorMsg, "Failed to process connectedbuilding subdoc",
+                sizeof(execRetVal->ErrorMsg) - 1);
+        }
         free(blob_buf);
     free(msg);
         cJSON_Delete(root);
@@ -2150,7 +2251,7 @@ pErr webconf_process_managed_subdoc(void* data)
     cJSON *xfinity_blob = cJSON_DetachItemFromObject(root, "xfinityWifiVapConfig");
     if(xfinity_blob == NULL) {
         msgpack_zone_destroy(&msg_z);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
         strncpy(execRetVal->ErrorMsg, "Failed to detach xfinity_blob", sizeof(execRetVal->ErrorMsg)-1);
         free(blob_buf);
         free(msg);
@@ -2162,7 +2263,11 @@ pErr webconf_process_managed_subdoc(void* data)
     ret = connected_subdoc_handler(xfinity_blob, NULL, VAP_PREFIX_HOTSPOT, webconfig_subdoc_type_xfinity, connected_wifi_enabled, execRetVal);
     if (ret != RETURN_OK) {
         msgpack_zone_destroy(&msg_z);
-        execRetVal->ErrorCode = VALIDATION_FALIED;
+        execRetVal->ErrorCode = VALIDATION_FAILED;
+        if (execRetVal->ErrorMsg[0] == '\0') {
+            strncpy(execRetVal->ErrorMsg, "Failed to process xfinity subdoc",
+                sizeof(execRetVal->ErrorMsg) - 1);
+        }
         free(blob_buf);
         free(msg);
         cJSON_Delete(root);
@@ -2180,6 +2285,7 @@ pErr webconf_process_managed_subdoc(void* data)
     cJSON_Delete(root); // don't need this anymore
 
     execRetVal->ErrorCode = BLOB_EXEC_SUCCESS;
+    execRetVal->ErrorMsg[0] = '\0';
     return execRetVal;
 }
 
@@ -2219,9 +2325,10 @@ int register_multicomp_subdocs()
 #endif
     return RETURN_OK;
 }
-
+#ifdef ONEWIFI_RDKB_APP_SUPPORT
 static char *sub_docs[] = { "privatessid", "homessid", "ignitewifi", WIFI_REPURPOSED_VAP_SUBDOC,
     (char *)0 };
+#endif
 int register_single_subdocs()
 {
 #ifdef ONEWIFI_RDKB_APP_SUPPORT
@@ -2465,4 +2572,3 @@ webconfig_error_t webconfig_single_doc_init()
     wifi_util_info_print(WIFI_CTRL, "%s:%d: register_single_subdocs \n", __func__, __LINE__ );
     return webconfig_error_none;
 }
-
