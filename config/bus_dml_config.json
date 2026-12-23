@@ -1252,6 +1252,18 @@
 										"type": "boolean",
 										"writable": true
 									},
+									"NPCAEnable": {
+										"type": "boolean",
+										"writable": true
+									},
+									"NPCAChannel": {
+										"$ref": "#/definitions/uint8_t",
+										"writable": true
+									},
+									"NPCAPunctBitmap": {
+										"$ref": "#/definitions/uint16_t",
+										"writable": true
+									},
 									"X_RDKCENTRAL-COM_ChannelUtilThreshold": {
 										"$ref": "#/definitions/uint32_t",
 										"writable": false

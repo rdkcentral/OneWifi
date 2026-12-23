@@ -227,6 +227,11 @@ static int init_radio_config_default(int radio_index, wifi_radio_operationParam_
     Fcfg.radio_index = radio_index;
     cfg.DFSTimer = DFS_DEFAULT_TIMER_IN_MIN;
     strncpy(cfg.radarDetected, " ", sizeof(cfg.radarDetected));
+#ifdef CONFIG_IEEE80211BN
+    cfg.npca_enable = false;
+    cfg.npca_channel = 0;
+    cfg.npca_bitmap = 0;
+#endif /* CONFIG_IEEE80211BN */
     if (is_radio_band_5G(cfg.band)) {
         Fcfg.OffChanTscanInMsec = OFFCHAN_DEFAULT_TSCAN_IN_MSEC;
         Fcfg.OffChanNscanInSec = OFFCHAN_DEFAULT_NSCAN_IN_SEC;
