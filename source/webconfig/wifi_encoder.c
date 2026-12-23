@@ -3943,6 +3943,31 @@ webconfig_error_t encode_em_ap_metrics_report_object(rdk_wifi_radio_t *radio,
             ap_metrics->vap_metrics.broadcast_bytes_sent);
         cJSON_AddNumberToObject(temp_obj, "BSS.BroadcastBytesReceived",
             ap_metrics->vap_metrics.broadcast_bytes_rcvd);
+
+        // Create Affiliated AP Metrics object (Client MLD traffic of this BSS)
+        temp_obj = cJSON_CreateObject();
+        if (temp_obj == NULL) {
+            wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d NULL Pointer\n", __func__, __LINE__);
+            return webconfig_error_encode;
+        }
+        cJSON_AddItemToObject(param_obj, "Affiliated AP Metrics", temp_obj);
+        cJSON_AddNumberToObject(temp_obj, "PacketsSent", ap_metrics->vap_metrics.mld_packets_sent);
+        cJSON_AddNumberToObject(temp_obj, "PacketsReceived",
+            ap_metrics->vap_metrics.mld_packets_received);
+        cJSON_AddNumberToObject(temp_obj, "PacketsSentErrors",
+            ap_metrics->vap_metrics.mld_packet_errors);
+        cJSON_AddNumberToObject(temp_obj, "UnicastBytesSent",
+            ap_metrics->vap_metrics.mld_unicast_bytes_sent);
+        cJSON_AddNumberToObject(temp_obj, "UnicastBytesReceived",
+            ap_metrics->vap_metrics.mld_unicast_bytes_received);
+        cJSON_AddNumberToObject(temp_obj, "MulticastBytesSent",
+            ap_metrics->vap_metrics.mld_multicast_bytes_sent);
+        cJSON_AddNumberToObject(temp_obj, "MulticastBytesReceived",
+            ap_metrics->vap_metrics.mld_multicast_bytes_received);
+        cJSON_AddNumberToObject(temp_obj, "BroadcastBytesSent",
+            ap_metrics->vap_metrics.mld_broadcast_bytes_sent);
+        cJSON_AddNumberToObject(temp_obj, "BroadcastBytesReceived",
+            ap_metrics->vap_metrics.mld_broadcast_bytes_received);
         // check sta link metrics and traffic stats
         if (ap_metrics->is_sta_traffic_stats_enabled == true) {
             encode_em_sta_traffic_stats_object(ap_metrics->sta_cnt,

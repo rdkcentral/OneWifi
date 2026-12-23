@@ -1949,6 +1949,22 @@ webconfig_error_t translate_ap_metrics_report_to_easy_mesh_bss_info(webconfig_su
             em_bss_info->broadcast_bytes_sent = ap_metrics->vap_metrics.broadcast_bytes_sent;
             em_bss_info->broadcast_bytes_rcvd = ap_metrics->vap_metrics.broadcast_bytes_rcvd;
 
+            // Affiliated AP TLV counters are 32 bits on the wire.
+            em_bss_info->affiliated_ap_metrics.packets_sent = ap_metrics->vap_metrics.mld_packets_sent;
+            em_bss_info->affiliated_ap_metrics.packets_received = ap_metrics->vap_metrics.mld_packets_received;
+            em_bss_info->affiliated_ap_metrics.packets_sent_errors = ap_metrics->vap_metrics.mld_packet_errors;
+            em_bss_info->affiliated_ap_metrics.unicast_bytes_sent = ap_metrics->vap_metrics.mld_unicast_bytes_sent;
+            em_bss_info->affiliated_ap_metrics.unicast_bytes_received =
+                ap_metrics->vap_metrics.mld_unicast_bytes_received;
+            em_bss_info->affiliated_ap_metrics.multicast_bytes_sent =
+                ap_metrics->vap_metrics.mld_multicast_bytes_sent;
+            em_bss_info->affiliated_ap_metrics.multicast_bytes_received =
+                ap_metrics->vap_metrics.mld_multicast_bytes_received;
+            em_bss_info->affiliated_ap_metrics.broadcast_bytes_sent =
+                ap_metrics->vap_metrics.mld_broadcast_bytes_sent;
+            em_bss_info->affiliated_ap_metrics.broadcast_bytes_received =
+                ap_metrics->vap_metrics.mld_broadcast_bytes_received;
+
             em_bss_info->inc_esp_ac_be = ap_metrics->vap_metrics.inc_esp_ac_be;
             em_bss_info->inc_esp_ac_bk = ap_metrics->vap_metrics.inc_esp_ac_bk;
             em_bss_info->inc_esp_ac_vo = ap_metrics->vap_metrics.inc_esp_ac_vo;
@@ -1987,18 +2003,23 @@ webconfig_error_t translate_ap_metrics_report_to_easy_mesh_bss_info(webconfig_su
             }
 
             per_sta_metrics_t *sta_stats = NULL;
+            if (!ap_metrics->is_sta_link_metrics_enabled &&
+                !ap_metrics->is_sta_traffic_stats_enabled) {
+                continue;
+            }
             for (unsigned int count = 0; count < em_bss_info->numberofsta; count++) {
                 //wifi_util_dbg_print(WIFI_WEBCONFIG,"%s:%d: Assoc Sta count %d\n", __func__, __LINE__, em_bss_info->numberofsta);
-                sta_stats = &ap_metrics->sta_link_metrics[count];
-                if (sta_stats == NULL) {
-                    continue;
-                }
-                em_sta_dev_info = proto->get_sta_info(proto->data_model, sta_stats->sta_mac, \
+                /* Traffic-only reports have no link-metrics array to supply the identity. */
+                unsigned char *sta_mac = ap_metrics->is_sta_link_metrics_enabled ?
+                    ap_metrics->sta_link_metrics[count].sta_mac :
+                    ap_metrics->sta_traffic_stats[count].sta_mac;
+                em_sta_dev_info = proto->get_sta_info(proto->data_model, sta_mac, \
                     em_bss_info->bssid.mac, radio_info->intf.mac, em_target_sta_map_consolidated);
                 // Update the consolidated map
                 // Link metrics and Extended Link metrics
                 if (em_sta_dev_info != NULL) {
                     if (ap_metrics->is_sta_link_metrics_enabled == true) {
+                        sta_stats = &ap_metrics->sta_link_metrics[count];
                         snprintf(em_sta_dev_info->sta_client_type, sizeof(em_sta_dev_info->sta_client_type), "%s", sta_stats->client_type);
                         em_sta_dev_info->last_ul_rate             = sta_stats->assoc_sta_ext_link_metrics.assoc_sta_ext_link_metrics_data[0].last_data_uplink_rate;
                         em_sta_dev_info->last_dl_rate             = sta_stats->assoc_sta_ext_link_metrics.assoc_sta_ext_link_metrics_data[0].last_data_downlink_rate;
