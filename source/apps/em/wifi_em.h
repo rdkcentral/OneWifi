@@ -38,6 +38,7 @@ extern "C" {
 #define WIFI_EM_AP_METRICS_REPORT "Device.WiFi.EM.APMetricsReport"
 #define WIFI_SET_DISCONN_STEADY_STATE "Device.WiFi.EM.SetDisconnSteadyState"
 #define WIFI_SET_DISCONN_SCAN_NONE_STATE "Device.WiFi.EM.SetDisconnScanNoneState"
+#define WIFI_EM_SET_ETH_BH_STATUS "Device.WiFi.EM.SetEthBackhaulStatus"
 #define WIFI_EM_CLIENT_ASSOC_CTRL_REQ "Device.WiFi.EM.ClientAssocCtrlRequest"
 #define WIFI_EM_FAILED_CONNECTION "Device.WiFi.EM.FailedConnection"
 #define WIFI_EM_CLIENT_DISASSOC_STATS "Device.WiFi.EM.ClientDisassocStats"

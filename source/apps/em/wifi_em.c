@@ -4438,6 +4438,24 @@ bus_error_t set_disconn_scan_none_state(char *name, raw_data_t *p_data, bus_user
     return bus_error_success;
 }
 
+bus_error_t set_eth_bh_status(char *name, raw_data_t *p_data, bus_user_data_t *user_data)
+{
+    (void)user_data;
+    bool eth_bh_status;
+
+    if ((name == NULL) || (p_data == NULL) || (p_data->data_type != bus_data_type_boolean)) {
+        wifi_util_error_print(WIFI_CTRL, "%s:%d invalid eth backhaul status argument\r\n",
+            __FUNCTION__, __LINE__);
+        return bus_error_invalid_input;
+    }
+
+    eth_bh_status = p_data->raw_data.b;
+    push_event_to_ctrl_queue(&eth_bh_status, sizeof(eth_bh_status), wifi_event_type_command,
+        wifi_event_type_eth_bh_status, NULL);
+
+    return bus_error_success;
+}
+
 static int em_send_action_frame(void *data)
 {
     unsigned int op_class;
@@ -4646,6 +4664,9 @@ int em_init(wifi_app_t *app, unsigned int create_flag)
         { WIFI_SET_DISCONN_SCAN_NONE_STATE, bus_element_type_method,
          { NULL, set_disconn_scan_none_state, NULL, NULL, NULL, NULL },                                      slow_speed, ZERO_TABLE,
          { bus_data_type_none, true, 0, 0, 0, NULL }                                                                                                                                },
+        { WIFI_EM_SET_ETH_BH_STATUS,        bus_element_type_method,
+         { NULL, set_eth_bh_status, NULL, NULL, NULL, NULL },                                                slow_speed, ZERO_TABLE,
+         { bus_data_type_boolean, true, 0, 0, 0, NULL }                                                                                                                             },
         { WIFI_EM_CHANNEL_SCAN_REPORT,      bus_element_type_event,
          { NULL, NULL, NULL, NULL, NULL, NULL },                                                             slow_speed, ZERO_TABLE,
          { bus_data_type_bytes, false, 0, 0, 0, NULL }                                                                                                                              },
