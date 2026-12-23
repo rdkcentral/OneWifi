@@ -1675,6 +1675,16 @@ typedef struct {
     int multicast_bytes_rcvd;
     int broadcast_bytes_sent;
     int broadcast_bytes_rcvd;
+    // Affiliated AP Metrics (17.2.101): cumulative Client MLD traffic, 32-bit counters that wrap.
+    UINT mld_packets_sent;
+    UINT mld_packets_received;
+    UINT mld_packet_errors;
+    UINT mld_unicast_bytes_sent;
+    UINT mld_unicast_bytes_received;
+    UINT mld_multicast_bytes_sent;
+    UINT mld_multicast_bytes_received;
+    UINT mld_broadcast_bytes_sent;
+    UINT mld_broadcast_bytes_received;
 } ap_metrics_t;
 
 typedef struct {
