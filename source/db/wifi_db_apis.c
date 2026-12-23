@@ -625,6 +625,7 @@ void callback_Wifi_Radio_Config(ovsdb_update_monitor_t *mon,
         if (new_rec->transmit_power != 0) {
             l_radio_cfg->transmitPower = new_rec->transmit_power;
         }
+        l_radio_cfg->mcs = (new_rec->mcs >= -1 && new_rec->mcs <= 15) ? new_rec->mcs : -1;
         l_radio_cfg->rtsThreshold = new_rec->rts_threshold;
         l_radio_cfg->factoryResetSsid = new_rec->factory_reset_ssid;
         l_radio_cfg->radioStatsMeasuringRate = new_rec->radio_stats_measuring_rate;
@@ -2226,6 +2227,7 @@ int wifidb_update_wifi_radio_config(int radio_index, wifi_radio_operationParam_t
     cfg.fragmentation_threshold = config->fragmentationThreshold;
     cfg.guard_interval = config->guardInterval;
     cfg.transmit_power = config->transmitPower;
+    cfg.mcs = (config->mcs >= -1 && config->mcs <= 15) ? config->mcs : -1;
     cfg.rts_threshold = config->rtsThreshold;
     cfg.factory_reset_ssid = config->factoryResetSsid;
     cfg.radio_stats_measuring_rate = config->radioStatsMeasuringRate;
@@ -2446,6 +2448,7 @@ int wifidb_get_wifi_radio_config(int radio_index, wifi_radio_operationParam_t *c
     config->fragmentationThreshold = cfg->fragmentation_threshold;
     config->guardInterval = cfg->guard_interval;
     config->transmitPower = cfg->transmit_power != 0 ? cfg->transmit_power : 100;
+    config->mcs = (cfg->mcs >= -1 && cfg->mcs <= 15) ? cfg->mcs : -1;
     config->rtsThreshold = cfg->rts_threshold;
     config->factoryResetSsid = cfg->factory_reset_ssid;
     config->radioStatsMeasuringRate = cfg->radio_stats_measuring_rate;
@@ -7920,6 +7923,7 @@ int wifidb_init_radio_config_default(int radio_index,wifi_radio_operationParam_t
     }
     cfg->fragmentationThreshold = 2346;
     cfg->transmitPower = 100;
+    cfg->mcs = -1;
     cfg->rtsThreshold = 2347;
     cfg->guardInterval = wifi_guard_interval_auto;
     cfg->ctsProtection = false;

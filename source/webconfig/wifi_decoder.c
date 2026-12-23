@@ -3367,6 +3367,15 @@ webconfig_error_t decode_radio_object(const cJSON *obj_radio, rdk_wifi_radio_t *
     decode_param_integer(obj_radio, "GuardInterval", param);
     radio_info->guardInterval = param->valuedouble;
 
+    // MCS: -1 = auto, 0-15 = fixed. Optional for backward compatibility.
+    param = cJSON_GetObjectItem(obj_radio, "MCS");
+    if (cJSON_IsNumber(param) && (int)param->valuedouble >= -1 &&
+            (int)param->valuedouble <= 15) {
+        radio_info->mcs = (int)param->valuedouble;
+    } else {
+        radio_info->mcs = -1;
+    }
+
     // TransmitPower
     decode_param_integer(obj_radio, "TransmitPower", param);
     radio_info->transmitPower = param->valuedouble;

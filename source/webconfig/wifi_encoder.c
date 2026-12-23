@@ -290,6 +290,9 @@ webconfig_error_t encode_radio_object(const rdk_wifi_radio_t *radio, cJSON *radi
     // GuardInterval
     cJSON_AddNumberToObject(radio_object, "GuardInterval", radio_info->guardInterval);
 
+    // MCS: -1 = auto, 0-15 = fixed MCS index
+    cJSON_AddNumberToObject(radio_object, "MCS", radio_info->mcs);
+
     // TransmitPower, 0 not allowed
     cJSON_AddNumberToObject(radio_object, "TransmitPower",
         radio_info->transmitPower != 0 ? radio_info->transmitPower : 100);
