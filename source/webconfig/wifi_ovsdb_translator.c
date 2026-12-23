@@ -3905,8 +3905,11 @@ static webconfig_error_t translate_ovsdb_to_vap_info_sec_new(const struct
                 __func__, __LINE__, vap_row->wpa_key_mgmt[0] ? vap_row->wpa_key_mgmt[0] : "NULL");
             return webconfig_error_translate_from_ovsdb;
         }
+        if (vap->u.bss_info.security.mode != enum_sec ||
+            vap->u.bss_info.security.encr == wifi_encryption_none) {
+            vap->u.bss_info.security.encr = enum_encr;
+        }
         vap->u.bss_info.security.mode = enum_sec;
-        vap->u.bss_info.security.encr = enum_encr;
     }
 
     get_translator_config_wpa_mfp(vap);
