@@ -1983,7 +1983,7 @@ int process_ext_scan_results(vap_svc_t *svc, void *arg)
     wifi_bss_info_t *tmp_bss;
     unsigned int i, num = 0;
     scan_results_t *results;
-    bss_candidate_t *scan_list;
+    bss_candidate_t *scan_list = NULL;
     unsigned int band = 0;
     mac_addr_str_t bssid_str;
     vap_svc_ext_t *ext;
@@ -1993,6 +1993,7 @@ int process_ext_scan_results(vap_svc_t *svc, void *arg)
     char buff[MAX_BUFF_LEN] = { 0 };
     char target_metrics_buf[MAX_TELEMETRY_BUFF_LEN] = {0};
     char telemetry_buf[MAX_TELEMETRY_BUFF_LEN] = {0};
+    int skipped_count = 0;
 
     ctrl = svc->ctrl;
     ext = &svc->u.ext;
@@ -2096,8 +2097,24 @@ int process_ext_scan_results(vap_svc_t *svc, void *arg)
             __func__, __LINE__, scan_list->external_ap.ssid,
             to_mac_str(scan_list->external_ap.bssid, bssid_str), scan_list->external_ap.rssi,
             scan_list->external_ap.freq);
+        if (scan_list->external_ap.rssi >= 0) {
+            wifi_util_error_print(WIFI_CTRL, "%s:%d: invalid rssi:%d from HAL for bssid:%s "
+                "freq:%d radio:%u band:%d - candidate skipped, not added to scan list\n",
+                __func__, __LINE__, scan_list->external_ap.rssi, bssid_str,
+                scan_list->external_ap.freq, results->radio_index, band);
+            skipped_count++;
+            tmp_bss++;
+            continue;
+        }
         tmp_bss++;
         scan_list++;
+    }
+
+    if (skipped_count > 0) {
+        ext->candidates_list.scan_count -= skipped_count;
+        wifi_util_info_print(WIFI_CTRL, "%s:%d: skipped %d candidate(s) with invalid rssi on radio:%u,"
+            " scan_count:%d\n", __func__, __LINE__, skipped_count, results->radio_index,
+            ext->candidates_list.scan_count);
     }
 
     if ((ctrl->rf_status_down == true) && (num != 0)) {

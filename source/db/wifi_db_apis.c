@@ -8116,6 +8116,10 @@ int wifidb_init_vap_config_default(int vap_index, wifi_vap_info_t *config,
         strncpy(cfg->u.sta_info.repurposed_ssid, "Xfinity Mobile", sizeof(ssid_t)-1);
         cfg->u.sta_info.security.repurposed_radius.eap_type = WIFI_EAP_TYPE_TTLS;
         cfg->u.sta_info.security.repurposed_radius.phase2 = WIFI_EAP_PHASE2_MSCHAP;
+        snprintf(cfg->u.sta_info.security.repurposed_radius.identity,
+            sizeof(cfg->u.sta_info.security.repurposed_radius.identity), "%s", "username_empty");
+        snprintf(cfg->u.sta_info.security.repurposed_radius.key,
+            sizeof(cfg->u.sta_info.security.repurposed_radius.key), "%s", INVALID_KEY);
         strncpy(cfg->repurposed_bridge_name, "brww0", sizeof(cfg->repurposed_bridge_name)-1);
         if (band == WIFI_FREQUENCY_6_BAND) {
             cfg->u.sta_info.security.repurposed_mode = wifi_security_mode_wpa3_enterprise;
