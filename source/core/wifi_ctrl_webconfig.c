@@ -988,6 +988,53 @@ int repurposed_vap_security_mode_set(unsigned int vap_index, wifi_security_modes
     return RETURN_OK;
 }
 
+#if defined(EASY_MESH_NODE)
+static void sync_radio_oper_cache_from_hal(unsigned int radio_index)
+{
+    wifi_mgr_t *mgr = get_wifimgr_obj();
+    wifi_radio_operationParam_t hal_oper;
+    wifi_radio_operationParam_t *cached_oper;
+    UINT old_channel;
+    UINT old_operating_class;
+    int ret;
+
+    if (mgr == NULL || radio_index >= getNumberRadios()) {
+        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d invalid manager or radio index:%u\n", __func__,
+            __LINE__, radio_index);
+        return;
+    }
+
+    ret = wifi_getRadioOperatingParameters(radio_index, &hal_oper);
+    if (ret != RETURN_OK) {
+        wifi_util_error_print(WIFI_WEBCONFIG,
+            "%s:%d failed to read HAL radio parameters for radio:%u (ret:%d)\n",
+            __func__, __LINE__, radio_index, ret);
+        return;
+    }
+
+    cached_oper = get_wifidb_radio_map(radio_index);
+    if (cached_oper == NULL) {
+        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d no OneWiFi radio cache for radio:%u\n",
+            __func__, __LINE__, radio_index);
+        return;
+    }
+
+    pthread_mutex_lock(&mgr->data_cache_lock);
+    old_channel = cached_oper->channel;
+    old_operating_class = cached_oper->operatingClass;
+    cached_oper->channel = hal_oper.channel;
+    cached_oper->operatingClass = hal_oper.operatingClass;
+    pthread_mutex_unlock(&mgr->data_cache_lock);
+
+    if (old_channel != hal_oper.channel || old_operating_class != hal_oper.operatingClass) {
+        wifi_util_info_print(WIFI_WEBCONFIG,
+            "%s:%d synced in-memory radio:%u channel/op-class %u/%u -> %u/%u from HAL\n",
+            __func__, __LINE__, radio_index, old_channel, old_operating_class, hal_oper.channel,
+            hal_oper.operatingClass);
+    }
+}
+#endif
+
 int webconfig_hal_vap_apply_by_name(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_data_t *data, char **vap_names, unsigned int size)
 {
     unsigned int i, j, k;
@@ -1181,6 +1228,12 @@ int webconfig_hal_vap_apply_by_name(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_
                 p_tgt_vap_map = NULL;
                 return RETURN_ERR;
             }
+
+#if defined(EASY_MESH_NODE)
+            if (vap_info->vap_mode == wifi_vap_mode_ap) {
+                sync_radio_oper_cache_from_hal(tgt_radio_idx);
+            }
+#endif
 
             memset(update_status, 0, sizeof(update_status));
             snprintf(update_status, sizeof(update_status), "%s %s", vap_names[i], (ret == RETURN_OK)?"success":"fail");
