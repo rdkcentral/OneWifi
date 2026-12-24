@@ -296,7 +296,11 @@ int execute_assoc_client_stats_api(wifi_mon_collector_element_t *c_elem, wifi_mo
         if (link_data && ((link_quality_measurement) || (rf_down_mesh_sta))) {
             memset(&link_data[i], 0, sizeof(linkquality_data_t));
             link_data[i].size = num_devs;
-            to_sta_key(dev_array[i].cli_MACAddress, link_data[i].stats.mac_str);
+            /* Key the event by the MLD MAC when present, as the disconnect event does */
+            to_sta_key(memcmp(dev_array[i].cli_MLDAddr, zero_mac, sizeof(mac_address_t)) == 0 ?
+                    dev_array[i].cli_MACAddress :
+                    dev_array[i].cli_MLDAddr,
+                link_data[i].stats.mac_str);
             to_mac_str(bss_param->bssid, link_data[i].stats.ap_mac_str);
             copy_assocstats_dev_stats(&dev_array[i], &link_data[i].stats.dev);
             link_data[i].stats.vap_index = args->vap_index;

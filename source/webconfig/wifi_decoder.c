@@ -7121,6 +7121,31 @@ webconfig_error_t decode_em_ap_metrics_report_object(const cJSON *em_ap_report_o
             radio_report->vap_reports[j].vap_metrics.broadcast_bytes_rcvd = value_object->valueint;
         }
 
+        // Avoid valueint's signed 32-bit limit when decoding Affiliated AP counters.
+        param_obj = cJSON_GetObjectItem(vap_obj, "Affiliated AP Metrics");
+        if (param_obj != NULL && cJSON_IsObject(param_obj)) {
+            ap_metrics_t *vap_metrics = &radio_report->vap_reports[j].vap_metrics;
+
+            decode_param_integer(param_obj, "PacketsSent", value_object);
+            vap_metrics->mld_packets_sent = (UINT)value_object->valuedouble;
+            decode_param_integer(param_obj, "PacketsReceived", value_object);
+            vap_metrics->mld_packets_received = (UINT)value_object->valuedouble;
+            decode_param_integer(param_obj, "PacketsSentErrors", value_object);
+            vap_metrics->mld_packet_errors = (UINT)value_object->valuedouble;
+            decode_param_integer(param_obj, "UnicastBytesSent", value_object);
+            vap_metrics->mld_unicast_bytes_sent = (UINT)value_object->valuedouble;
+            decode_param_integer(param_obj, "UnicastBytesReceived", value_object);
+            vap_metrics->mld_unicast_bytes_received = (UINT)value_object->valuedouble;
+            decode_param_integer(param_obj, "MulticastBytesSent", value_object);
+            vap_metrics->mld_multicast_bytes_sent = (UINT)value_object->valuedouble;
+            decode_param_integer(param_obj, "MulticastBytesReceived", value_object);
+            vap_metrics->mld_multicast_bytes_received = (UINT)value_object->valuedouble;
+            decode_param_integer(param_obj, "BroadcastBytesSent", value_object);
+            vap_metrics->mld_broadcast_bytes_sent = (UINT)value_object->valuedouble;
+            decode_param_integer(param_obj, "BroadcastBytesReceived", value_object);
+            vap_metrics->mld_broadcast_bytes_received = (UINT)value_object->valuedouble;
+        }
+
         radio_report->vap_reports[j].sta_traffic_stats = NULL;
         // Traffic stats
         assoc_sta_arr = cJSON_GetObjectItem(vap_obj, "Associated STA Traffic Stats");

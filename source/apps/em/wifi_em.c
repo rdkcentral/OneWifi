@@ -23,9 +23,11 @@
 #include "wifi_hal.h"
 #include "wifi_hal_ap.h"
 #include "wifi_mgr.h"
+#include "wifi_monitor.h"
 #include "common/ieee802_11_defs.h"
 #include <limits.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <cjson/cJSON.h>
@@ -133,6 +135,7 @@ typedef struct {
 
 typedef struct {
     wifi_associated_dev3_t associated_dev3;
+    mac_address_t link_mac;
     struct timespec last_update_time; // last_update_time for wifi_associated_dev3_t
 } wifi_associated_dev3_timestamp_t;
 
@@ -193,6 +196,16 @@ typedef struct {
 } em_chan_survey_prev_t;
 
 static em_chan_survey_prev_t em_chan_survey_prev[MAX_NUM_RADIOS] = { 0 };
+
+typedef struct {
+    mac_address_t link_mac;
+    wifi_associated_dev3_t dev3;
+} em_mld_link_stats_t;
+
+typedef struct {
+    unsigned int num_links;
+    em_mld_link_stats_t links[MAX_NUM_RADIOS];
+} em_mld_disassoc_stats_t;
 
 static int em_rssi_to_rcpi(int rssi)
 {
@@ -358,8 +371,181 @@ int em_route(wifi_event_route_t *route)
     return RETURN_OK;
 }
 
+/* Accumulates a Client MLD link's packet, error, and unicast-byte counters in AP metrics. */
+static void em_accumulate_mld_traffic_stats(ap_metrics_t *total, const wifi_associated_dev3_t *dev3)
+{
+    total->mld_packets_sent += dev3->cli_PacketsSent;
+    total->mld_packets_received += dev3->cli_PacketsReceived;
+    total->mld_packet_errors += dev3->cli_ErrorsSent;
+    total->mld_unicast_bytes_sent += dev3->cli_BytesSent;
+    total->mld_unicast_bytes_received += dev3->cli_BytesReceived;
+    /* HAL provides aggregate per-client bytes only; use them as unicast and leave
+     * multicast/broadcast counters at zero till HAL provides them. */
+}
+
+/* Get this VAP's Client MLD link MAC from the control-layer map. The map is updated before monitor
+ * samples reach this app, so a sample for a departed client finds no entry. */
+static bool em_get_mld_link_mac_for_vap(unsigned int vap_index, const unsigned char *sta_mac,
+    mac_address_t link_mac)
+{
+    rdk_wifi_vap_info_t *rdk_vap = get_wifidb_rdk_vap_info(vap_index);
+    assoc_dev_data_t *assoc;
+    mac_addr_str_t sta_str;
+    bool found = false;
+    unsigned int i;
+
+    if (rdk_vap == NULL || rdk_vap->associated_devices_lock == NULL) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: Missing association map lock for VAP %u\n",
+            __func__, __LINE__, vap_index);
+        return false;
+    }
+    to_mac_str((unsigned char *)sta_mac, sta_str);
+    pthread_mutex_lock(rdk_vap->associated_devices_lock);
+    assoc = rdk_vap->associated_devices_map == NULL ? NULL : hash_map_get(rdk_vap->associated_devices_map, sta_str);
+    if (assoc != NULL) {
+        for (i = 0; i < MAX_NUM_RADIOS; i++) {
+            if (assoc->mld_info.cli_LinkInfo[i].cli_Valid &&
+                assoc->mld_info.cli_LinkInfo[i].cli_VapIndex == vap_index) {
+                memcpy(link_mac, assoc->mld_info.cli_LinkInfo[i].cli_LinkAddress,
+                    sizeof(mac_address_t));
+                found = !is_zero_mac(link_mac);
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(rdk_vap->associated_devices_lock);
+    if (!found) {
+        wifi_util_dbg_print(WIFI_EM, "%s:%d: Ignoring unassociated MLD sample for %s on VAP %u\n",
+            __func__, __LINE__, sta_str, vap_index);
+    }
+    return found;
+}
+
+/* Retire a link's old BSS cache entry before storing its new association. */
+static bool em_retire_mld_link_stats(unsigned int vap_index, const wifi_associated_dev3_t *dev3,
+    const unsigned char *link_mac)
+{
+    unsigned int radio_index;
+    unsigned int vap_slot;
+    ap_metrics_data_t *ap_data;
+    wifi_associated_dev3_timestamp_t *stats;
+    wifi_vap_info_t *vap;
+    mac_addr_str_t bssid_str, sta_str;
+    char key[64];
+
+    to_mac_str((unsigned char *)dev3->cli_MACAddress, sta_str);
+    for (radio_index = 0; radio_index < MAX_NUM_RADIOS; radio_index++) {
+        for (vap_slot = 0; vap_slot < MAX_NUM_VAP_PER_RADIO; vap_slot++) {
+            ap_data = &em_ap_metrics_report_cache.radio_report[radio_index].ap_data[vap_slot];
+            if (ap_data->client_stats_map == NULL || ap_data->vap_index == (int)vap_index) {
+                continue;
+            }
+            vap = getVapInfo(ap_data->vap_index);
+            if (vap == NULL) {
+                wifi_util_error_print(WIFI_EM, "%s:%d: Missing VAP on radio %u slot %u\n", __func__, __LINE__,
+                    radio_index, vap_slot);
+                return false;
+            }
+            to_mac_str(vap->u.bss_info.bssid, bssid_str);
+            snprintf(key, sizeof(key), "%s@%s", bssid_str, sta_str);
+            stats = hash_map_get(ap_data->client_stats_map, key);
+            if (stats == NULL ||
+                memcmp(stats->associated_dev3.cli_MLDAddr, dev3->cli_MLDAddr, sizeof(mac_address_t)) != 0 ||
+                memcmp(stats->link_mac, link_mac, sizeof(mac_address_t)) != 0) {
+                continue;
+            }
+            em_accumulate_mld_traffic_stats(&ap_data->ap_metrics, &stats->associated_dev3);
+            free(hash_map_remove(ap_data->client_stats_map, key));
+        }
+    }
+
+    return true;
+}
+
+/* Adds a link's stats once; returns false if its MAC is invalid or the report is full. */
+static bool em_add_mld_link_stats(em_mld_disassoc_stats_t *mld,
+    const wifi_associated_dev3_t *dev3, const unsigned char *link_mac)
+{
+    unsigned int i;
+
+    for (i = 0; i < mld->num_links; i++) {
+        if (memcmp(mld->links[i].link_mac, link_mac, sizeof(mac_address_t)) == 0) {
+            mac_addr_str_t link_str;
+
+            to_mac_str((unsigned char *)link_mac, link_str);
+            wifi_util_error_print(WIFI_EM, "%s:%d: Ignoring duplicate MLD link %s\n",
+                __func__, __LINE__, link_str);
+            return true;
+        }
+    }
+    if (is_zero_mac(link_mac) || mld->num_links >= MAX_NUM_RADIOS) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: Missing link address or too many MLD links\n",
+            __func__, __LINE__);
+        return false;
+    }
+    memcpy(mld->links[mld->num_links].link_mac, link_mac, sizeof(mac_address_t));
+    mld->links[mld->num_links].dev3 = *dev3;
+    mld->num_links++;
+
+    return true;
+}
+
+/* Collects and removes cached links for a departing Client MLD, adding their counters to AP metrics.
+ * The HAL reports one departure for the whole MLD, so include the triggering and cached links. */
+static bool em_collect_mld_disassoc_stats(const wifi_associated_dev3_t *dev3,
+    const unsigned char *link_mac, em_mld_disassoc_stats_t *mld)
+{
+    unsigned int radio_index;
+    unsigned int vap_slot;
+    wifi_associated_dev3_timestamp_t *stats;
+    hash_map_t *map;
+    wifi_vap_info_t *vap;
+    mac_addr_str_t bssid_str, sta_str;
+    char key[64];
+
+    mld->num_links = 0;
+    /* A zero link_mac means the triggering link had no cached sample; collect only its siblings. */
+    if (!is_zero_mac(link_mac) && !em_add_mld_link_stats(mld, dev3, link_mac)) {
+        return false;
+    }
+    to_mac_str((unsigned char *)dev3->cli_MACAddress, sta_str);
+    for (radio_index = 0; radio_index < MAX_NUM_RADIOS; radio_index++) {
+        for (vap_slot = 0; vap_slot < MAX_NUM_VAP_PER_RADIO; vap_slot++) {
+            map = em_ap_metrics_report_cache.radio_report[radio_index].ap_data[vap_slot]
+                      .client_stats_map;
+            if (map == NULL) {
+                continue;
+            }
+            vap = getVapInfo(
+                em_ap_metrics_report_cache.radio_report[radio_index].ap_data[vap_slot].vap_index);
+            if (vap == NULL) {
+                wifi_util_error_print(WIFI_EM, "%s:%d: Missing VAP on radio %u slot %u\n",
+                    __func__, __LINE__, radio_index, vap_slot);
+                return false;
+            }
+            to_mac_str(vap->u.bss_info.bssid, bssid_str);
+            snprintf(key, sizeof(key), "%s@%s", bssid_str, sta_str);
+            stats = hash_map_get(map, key);
+            if (stats == NULL || memcmp(stats->associated_dev3.cli_MLDAddr, dev3->cli_MLDAddr,
+                    sizeof(mac_address_t)) != 0) {
+                continue;
+            }
+            if (!em_add_mld_link_stats(mld, &stats->associated_dev3, stats->link_mac)) {
+                return false;
+            }
+            /* Each removed cache entry contributes once to its own BSS totals. */
+            em_accumulate_mld_traffic_stats(&em_ap_metrics_report_cache.radio_report[radio_index]
+                               .ap_data[vap_slot].ap_metrics,
+                &stats->associated_dev3);
+            free(hash_map_remove(map, key));
+        }
+    }
+
+    return true;
+}
+
 int em_client_stats_store(unsigned int radio_index, unsigned int vap_index, int sta_cnt,
-    wifi_associated_dev3_t *dev3, struct timespec *timestamp)
+    wifi_associated_dev3_t *dev3, struct timespec *timestamp, const unsigned char *link_mac)
 {
     wifi_associated_dev3_timestamp_t *stats = NULL;
     wifi_associated_dev3_timestamp_t *new_stats = NULL;
@@ -368,6 +554,8 @@ int em_client_stats_store(unsigned int radio_index, unsigned int vap_index, int 
     int arr_vap_index = -1;
     unsigned int i = 0;
     wifi_vap_info_t *vap_info = NULL;
+    mac_address_t assoc_link_mac = { 0 };
+    bool is_mld_client;
 
     if (dev3 == NULL) {
         wifi_util_error_print(WIFI_EM, "%s:%d null stats=%d\n", __func__, __LINE__, radio_index);
@@ -410,6 +598,16 @@ int em_client_stats_store(unsigned int radio_index, unsigned int vap_index, int 
             vap_index);
         return RETURN_ERR;
     }
+    is_mld_client = dev3->cli_MLDEnable;
+    /* Drop a sample whose link is not the current association's link on this VAP */
+    if (is_mld_client &&
+        (!em_get_mld_link_mac_for_vap(vap_index, dev3->cli_MACAddress, assoc_link_mac) ||
+            memcmp(assoc_link_mac, link_mac, sizeof(mac_address_t)) != 0)) {
+        return RETURN_OK;
+    }
+    if (is_mld_client && !em_retire_mld_link_stats(vap_index, dev3, link_mac)) {
+        return RETURN_ERR;
+    }
     to_mac_str(vap_info->u.bss_info.bssid, bss_str);
     to_mac_str(dev3->cli_MACAddress, mac_str);
     snprintf(key, 64, "%s@%s", bss_str, mac_str);
@@ -434,7 +632,9 @@ int em_client_stats_store(unsigned int radio_index, unsigned int vap_index, int 
         if (timestamp != NULL) {
             new_stats->last_update_time = *timestamp;
         }
-
+        if (is_mld_client) {
+            memcpy(new_stats->link_mac, link_mac, sizeof(mac_address_t));
+        }
         hash_map_put(em_ap_metrics_report_cache.radio_report[radio_index]
                          .ap_data[arr_vap_index]
                          .client_stats_map,
@@ -443,6 +643,10 @@ int em_client_stats_store(unsigned int radio_index, unsigned int vap_index, int 
         memcpy(&stats->associated_dev3, dev3, sizeof(wifi_associated_dev3_t));
         if (timestamp != NULL) {
             stats->last_update_time = *timestamp;
+        }
+        /* Keep the link MAC the sample was collected for */
+        if (is_mld_client) {
+            memcpy(stats->link_mac, link_mac, sizeof(mac_address_t));
         }
     }
 
@@ -688,7 +892,7 @@ static int handle_ready_client_stats(wifi_app_t *app, client_assoc_data_t *stats
 
                     case em_app_event_type_assoc_dev_stats_periodic:
                         em_client_stats_store(radio_index, tmp_vap_index, stat_array_size,
-                            &sta_data->dev_stats, &sta_data->timestamp);
+                            &sta_data->dev_stats, &sta_data->timestamp, sta_data->link_mac);
                         break;
 
                     default:
@@ -1799,43 +2003,92 @@ static int em_handle_failed_connection(wifi_app_t *app, void *arg)
     return em_publish_failed_connection(&fc);
 }
 
-/* Worst case is ~400 bytes: 2*17 (MACs) + 7 uint64 counters (20 digits each) + fixed JSON syntax. */
-#define EM_DISASSOC_STATS_JSON_MAX 512
+/* Non MLO clients worst case is ~400 bytes: 2*17 (MACs) + 7 uint64 counters (20 digits each) + fixed JSON syntax.
+ * Client MLD disassociation stats includes Affiliated STA Metrics TLV.
+ * Each affiliated link adds ~230 bytes; allow up to one link per radio. */
+#define EM_DISASSOC_STATS_JSON_MAX (512 + MAX_NUM_RADIOS * 256)
+
+/* Appends formatted text; sets len to size on error or truncation. */
+static void em_json_append(char *buf, size_t size, size_t *len, const char *fmt, ...)
+{
+    va_list ap;
+    int w;
+
+    if (*len >= size) {
+        return;
+    }
+    va_start(ap, fmt);
+    w = vsnprintf(buf + *len, size - *len, fmt, ap);
+    va_end(ap);
+    *len = (w < 0 || (size_t)w >= size - *len) ? size : *len + (size_t)w;
+}
 
 static int em_publish_client_disassoc_stats(const wifi_vap_info_t *vap_info,
-    const wifi_associated_dev3_t *dev3, int reason)
+    const wifi_associated_dev3_t *dev3, int reason, const em_mld_disassoc_stats_t *mld)
 {
     wifi_ctrl_t *wifi_ctrl = get_wifictrl_obj();
     raw_data_t rdata = { 0 };
-    mac_addr_str_t bssid_str, sta_str;
+    mac_addr_str_t bssid_str, sta_str, link_str;
     char json_buf[EM_DISASSOC_STATS_JSON_MAX];
-    int n;
+    /* Traffic Stats TLV values */
+    unsigned long long bytes_sent = 0, bytes_received = 0, packets_sent = 0, packets_received = 0;
+    unsigned long long tx_errors = 0, rx_errors = 0, retrans_count = 0;
+    unsigned int num_entries = (mld == NULL) ? 1 : mld->num_links;
+    unsigned int i;
+    size_t len = 0;
     bus_error_t rc;
 
     to_mac_str((unsigned char *)vap_info->u.bss_info.bssid, bssid_str);
     to_mac_str((unsigned char *)dev3->cli_MACAddress, sta_str);
 
-    n = snprintf(json_buf, sizeof(json_buf),
+    /* MLD traffic totals include all links; non-MLO clients have one entry. */
+    for (i = 0; i < num_entries; i++) {
+        const wifi_associated_dev3_t *entry = (mld == NULL) ? dev3 : &mld->links[i].dev3;
+
+        bytes_sent += entry->cli_BytesSent;
+        bytes_received += entry->cli_BytesReceived;
+        packets_sent += entry->cli_PacketsSent;
+        packets_received += entry->cli_PacketsReceived;
+        tx_errors += entry->cli_ErrorsSent;
+        rx_errors += entry->cli_RxErrors;
+        retrans_count += entry->cli_RetransCount;
+    }
+
+    em_json_append(json_buf, sizeof(json_buf), &len,
         "{\"Version\":\"1.0\",\"SubDocName\":\"ClientDisassocStats\","
         "\"BSSID\":\"%s\",\"STA MacAddress\":\"%s\",\"Reason Code\":%u,"
         "\"Traffic Stats\":{\"BytesSent\":%llu,\"BytesReceived\":%llu,"
         "\"PacketsSent\":%llu,\"PacketsReceived\":%llu,\"TxPacketsErrors\":%llu,"
         "\"RxPacketsErrors\":%llu,\"RetransmissionCount\":%llu},"
-        "\"Affiliated STA Metrics\":[]}",
-        bssid_str, sta_str, (unsigned int)reason,
-        (unsigned long long)dev3->cli_BytesSent, (unsigned long long)dev3->cli_BytesReceived,
-        (unsigned long long)dev3->cli_PacketsSent, (unsigned long long)dev3->cli_PacketsReceived,
-        (unsigned long long)dev3->cli_ErrorsSent, (unsigned long long)dev3->cli_RxErrors,
-        (unsigned long long)dev3->cli_RetransCount);
-    if (n < 0 || n >= (int)sizeof(json_buf)) {
-        wifi_util_error_print(WIFI_EM, "%s:%d: snprintf failed or truncated (n=%d)\n", __func__,
-            __LINE__, n);
+        "\"Affiliated STA Metrics\":[",
+        bssid_str, sta_str, (unsigned int)reason, bytes_sent, bytes_received,
+        packets_sent, packets_received, tx_errors, rx_errors, retrans_count);
+
+    /* Add one entry per MLD link; non-MLO clients have none. */
+    for (i = 0; mld != NULL && i < mld->num_links; i++) {
+        const wifi_associated_dev3_t *link = &mld->links[i].dev3;
+
+        to_mac_str((unsigned char *)mld->links[i].link_mac, link_str);
+        em_json_append(json_buf, sizeof(json_buf), &len,
+            "%s{\"STA MacAddress\":\"%s\",\"BytesSent\":%llu,\"BytesReceived\":%llu,"
+            "\"PacketsSent\":%llu,\"PacketsReceived\":%llu,\"TxPacketsErrors\":%llu}",
+            (i == 0) ? "" : ",", link_str, (unsigned long long)link->cli_BytesSent,
+            (unsigned long long)link->cli_BytesReceived,
+            (unsigned long long)link->cli_PacketsSent,
+            (unsigned long long)link->cli_PacketsReceived,
+            (unsigned long long)link->cli_ErrorsSent);
+    }
+    em_json_append(json_buf, sizeof(json_buf), &len, "]}");
+
+    if (len >= sizeof(json_buf)) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: JSON does not fit in %zu bytes\n", __func__,
+            __LINE__, sizeof(json_buf));
         return RETURN_ERR;
     }
 
     rdata.data_type = bus_data_type_string;
     rdata.raw_data.bytes = (void *)json_buf;
-    rdata.raw_data_len = (size_t)n + 1;
+    rdata.raw_data_len = len + 1;
 
     rc = get_bus_descriptor()->bus_event_publish_fn(&wifi_ctrl->handle,
         WIFI_EM_CLIENT_DISASSOC_STATS, &rdata);
@@ -1863,6 +2116,9 @@ static int em_handle_disassoc_device(wifi_app_t *app, void *arg)
     wifi_vap_info_t *vap_info = NULL;
     wifi_associated_dev3_timestamp_t *stats = NULL;
     wifi_associated_dev3_t dev3;
+    mac_address_t link_mac;
+    em_mld_disassoc_stats_t mld = { 0 };
+    int publish_ret = RETURN_OK;
 
     wifi_util_dbg_print(WIFI_EM, "%s:%d : Sta disassoc event \n", __func__, __LINE__);
 
@@ -1906,18 +2162,44 @@ static int em_handle_disassoc_device(wifi_app_t *app, void *arg)
             .ap_data[arr_vap_index]
             .client_stats_map,
         key);
-    if (stats == NULL) {
-        wifi_util_error_print(WIFI_EM, "%s:%d: Sta Mac %s not present in hash map\n", __func__,
-            __LINE__, sta_mac_str);
-        return 0;
-    }
-    wifi_util_dbg_print(WIFI_EM, "%s:%d: Sta Mac %s disassociated\n", __func__, __LINE__,
-        sta_mac_str);
+    memset(link_mac, 0, sizeof(link_mac));
+    if (stats != NULL) {
+        wifi_util_dbg_print(WIFI_EM, "%s:%d: Sta Mac %s disassociated\n", __func__, __LINE__,
+            sta_mac_str);
 
-    /* Only a cached entry carries counters; removing it also reports each association once. */
-    memcpy(&dev3, &stats->associated_dev3, sizeof(dev3));
-    free(stats);
-    if (em_publish_client_disassoc_stats(vap_info, &dev3, assoc_data->reason) != RETURN_OK) {
+        /* Only a cached entry carries counters; removing it also reports each association once. */
+        memcpy(&dev3, &stats->associated_dev3, sizeof(dev3));
+        memcpy(link_mac, stats->link_mac, sizeof(link_mac));
+        free(stats);
+    } else {
+        /* The departure event does not carry the MLD identity. A cached sibling link means this
+         * is a whole-MLD departure, so collect the siblings or they stay counted as live. */
+        memcpy(&dev3, &assoc_data->dev_stats, sizeof(dev3));
+        memcpy(dev3.cli_MLDAddr, dev3.cli_MACAddress, sizeof(mac_address_t));
+        if (!em_collect_mld_disassoc_stats(&dev3, link_mac, &mld) || mld.num_links == 0) {
+            wifi_util_error_print(WIFI_EM, "%s:%d: Sta Mac %s not present in hash map\n",
+                __func__, __LINE__, sta_mac_str);
+            return 0;
+        }
+        dev3.cli_MLDEnable = TRUE;
+    }
+    if (!dev3.cli_MLDEnable) {
+        publish_ret = em_publish_client_disassoc_stats(vap_info, &dev3, assoc_data->reason, NULL);
+    } else {
+        if (!is_zero_mac(link_mac)) {
+            /* Add the departing link's counters to this BSS's AP metrics. */
+            em_accumulate_mld_traffic_stats(&em_ap_metrics_report_cache.radio_report[radio_index]
+                               .ap_data[arr_vap_index].ap_metrics, &dev3);
+        }
+        /* The HAL event has only the MLD MAC, so use the cached link MAC. The links are already
+         * collected when they were recovered from the siblings above. */
+        if (mld.num_links == 0 && !em_collect_mld_disassoc_stats(&dev3, link_mac, &mld)) {
+            publish_ret = RETURN_ERR;
+        } else {
+            publish_ret = em_publish_client_disassoc_stats(vap_info, &dev3, assoc_data->reason, &mld);
+        }
+    }
+    if (publish_ret != RETURN_OK) {
         wifi_util_error_print(WIFI_EM, "%s:%d: failed to publish %s\n", __func__, __LINE__,
             WIFI_EM_CLIENT_DISASSOC_STATS);
     }
@@ -2049,8 +2331,11 @@ int em_client_diag_config_to_monitor_queue(wifi_app_t *app, wifi_monitor_data_t 
 
         case em_app_event_type_assoc_dev_stats_periodic:
             data[i].u.mon_stats_config.args.app_info = em_app_event_type_assoc_dev_stats_periodic;
+            /* Monitor validation rejects a zero interval, including for the stop request sent
+             * when reporting is disabled; the stop is matched by key, not by interval. */
             data[i].u.mon_stats_config.interval_ms =
-                app->data.u.em_data.em_config.ap_metric_policy.interval * 1000;
+                (app->data.u.em_data.em_config.ap_metric_policy.interval > 0 ?
+                        app->data.u.em_data.em_config.ap_metric_policy.interval : 1) * 1000;
             data->u.mon_stats_config.start_immediately = true;
             break;
 
@@ -2085,6 +2370,7 @@ static int ap_report_push_cb(em_ap_report_callback_arg_t *args)
     wifi_ctrl_t *ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
     em_vap_metrics_t *vap_report = NULL;
     wifi_associated_dev3_timestamp_t *stats = NULL;
+    hash_map_t *client_stats_map;
     mac_addr_str_t bss_str, bss_str1;
     em_ap_metrics_report_t *ap_metrics_report = NULL;
     ap_metrics_t *ap_metrics = NULL;
@@ -2200,6 +2486,16 @@ static int ap_report_push_cb(em_ap_report_callback_arg_t *args)
             vap_report->sta_cnt = ap_metrics->num_of_assoc_stas;
             memcpy(ap_metrics->bssid, vap_info->u.bss_info.bssid, sizeof(bssid_t));
             memcpy(&vap_report->vap_metrics, ap_metrics, sizeof(ap_metrics_t));
+            /* Add active links to the cached departed-link totals for this report. */
+            client_stats_map = em_ap_metrics_report_cache.radio_report[radio_index]
+                                   .ap_data[cache_vap_index].client_stats_map;
+            for (stats = hash_map_get_first(client_stats_map); stats != NULL;
+                 stats = hash_map_get_next(client_stats_map, stats)) {
+                if (stats->associated_dev3.cli_MLDEnable) {
+                    em_accumulate_mld_traffic_stats(&vap_report->vap_metrics,
+                        &stats->associated_dev3);
+                }
+            }
             to_mac_str(vap_info->u.bss_info.bssid, bss_str);
             wifi_util_dbg_print(WIFI_EM,
                 "%s:%d Creating AP Metrics Report for vap-array-index:%d for radio :%d, Vap index "
@@ -2588,9 +2884,8 @@ int ap_metrics_config_to_monitor_queue(wifi_app_t *app, wifi_monitor_data_t *dat
 
     switch (ap_metrics_inclusion) {
     case em_ap_metrics_only:
-        //  client_diag_config_to_monitor_queue(app, data, em_app_event_type_assoc_dev_sta_count);
-        break;
-
+        /* Client samples are also needed for the Affiliated AP Metrics counters, so the
+         * inclusion flags only select the per-STA TLVs and not whether we sample. */
     case em_ap_metrics_link:
     case em_ap_metrics_traffic:
     case em_ap_metrics_link_and_traffic:
@@ -2599,6 +2894,14 @@ int ap_metrics_config_to_monitor_queue(wifi_app_t *app, wifi_monitor_data_t *dat
 
         wifi_util_dbg_print(WIFI_EM, "%s:%d collect link/trafic/both as part of AP Metrics\r\n",
             __func__, __LINE__);
+        break;
+
+    case em_ap_metrics_none:
+        /* Reporting is disabled: stop the client sampler started for the other policies */
+        if (state == mon_stats_request_state_stop) {
+            em_client_diag_config_to_monitor_queue(app, data,
+                em_app_event_type_assoc_dev_stats_periodic);
+        }
         break;
 
     default:
