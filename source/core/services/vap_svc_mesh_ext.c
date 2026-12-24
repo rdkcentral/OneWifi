@@ -918,13 +918,15 @@ static bool ext_new_bss_pending(vap_svc_ext_t *ext)
 }
 
 // The pending BSSID is among the scan results, on the channel that was scanned
-static bool ext_new_bss_in_results(vap_svc_ext_t *ext, scan_results_t *results)
+static bool ext_new_bss_in_results(vap_svc_t *svc, vap_svc_ext_t *ext, scan_results_t *results)
 {
     unsigned int i;
     unsigned char channel = 0;
+    int band = 0;
 
+    convert_radio_index_to_freq_band(svc->prop, results->radio_index, &band);
     for (i = 0; i < results->num && i < MAX_SCANNED_VAPS; i++) {
-        convert_freq_to_channel(results->bss[i].freq, &channel);
+        convert_freq_to_channel((wifi_freq_bands_t)band, results->bss[i].freq, &channel);
         if (channel == ext->go_to_channel &&
             memcmp(results->bss[i].bssid, ext->new_bss.external_ap.bssid, sizeof(bssid_t)) == 0) {
             return true;
@@ -1957,7 +1959,7 @@ void process_ext_connected_scan_results(vap_svc_t *svc, void *arg)
     }
      
     // Keep the current link when a BSSID requested with its channel is not there
-    if (ext_new_bss_pending(ext) && !ext_new_bss_in_results(ext, results)) {
+    if (ext_new_bss_pending(ext) && !ext_new_bss_in_results(svc, ext, results)) {
         ext_new_bss_not_found(svc);
         found_candidate = false;
     }
