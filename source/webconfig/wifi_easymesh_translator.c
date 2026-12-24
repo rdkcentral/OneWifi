@@ -159,8 +159,9 @@ static void update_security_from_easymesh(wifi_vap_security_t *security, const c
             break;
     }
     /* PMF is required in the pure WPA3 modes but stays optional in transition
-       mode so that WPA2 clients can still associate. */
-    if (security->mode == wifi_security_mode_wpa3_transition) {
+       and compatibility modes so that WPA2 clients can still associate. */
+    if (security->mode == wifi_security_mode_wpa3_transition ||
+        security->mode == wifi_security_mode_wpa3_compatibility) {
         security->mfp = wifi_mfp_cfg_optional;
     } else if (security->mode == wifi_security_mode_wpa3_personal ||
                security->mode == wifi_security_mode_wpa3_enterprise) {
@@ -3044,10 +3045,54 @@ webconfig_error_t translate_em_common_to_vap_info_common( wifi_vap_info_t *vap, 
 // translate_em_common_to_sta_info_common() converts common data elements of em_bss_info_t to wifi_vap_info_t  of Onewifi
 webconfig_error_t translate_em_common_to_sta_info_common(wifi_vap_info_t *vap, const em_bss_info_t *vap_row)
 {
-
+    wifi_security_modes_t enum_sec;
+    int len = 0;
+    size_t passphrase_len;
+    unsigned int i;
 
     if ((vap_row == NULL) || (vap == NULL)) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: input argument is NULL\n", __func__, __LINE__);
+        return webconfig_error_translate_from_easymesh;
+    }
+
+    if (vap->vap_mode != wifi_vap_mode_sta) {
+        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: vap_mode:%d is not wifi_vap_mode_sta\n",
+            __func__, __LINE__, vap->vap_mode);
+        return webconfig_error_translate_from_easymesh;
+    }
+
+    if (vap_row->num_fronthaul_akms == 0 ||
+        vap_row->num_fronthaul_akms > EM_MAX_AKMS) {
+        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Invalid STA AKM count:%u\n",
+            __func__, __LINE__, vap_row->num_fronthaul_akms);
+        return webconfig_error_translate_from_easymesh;
+    }
+
+    for (i = 0; i < vap_row->num_fronthaul_akms; i++) {
+        if (strnlen(vap_row->fronthaul_akm[i], sizeof(vap_row->fronthaul_akm[i])) ==
+            sizeof(vap_row->fronthaul_akm[i])) {
+            wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Invalid STA AKM string\n",
+                __func__, __LINE__);
+            return webconfig_error_translate_from_easymesh;
+        }
+    }
+
+    // STA AKMs are stored in fronthaul_akm by translate_sta_info_to_em_common().
+    if (key_mgmt_conversion(&enum_sec, &len, STRING_TO_ENUM, vap_row->num_fronthaul_akms,
+            (char(*)[])vap_row->fronthaul_akm, NULL) != RETURN_OK) {
+        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Failed to convert STA key management\n",
+            __func__, __LINE__);
+        return webconfig_error_translate_from_easymesh;
+    }
+
+    passphrase_len = strnlen(vap_row->mesh_sta_passphrase,
+        sizeof(vap_row->mesh_sta_passphrase));
+    if (passphrase_len == sizeof(vap_row->mesh_sta_passphrase) ||
+        passphrase_len >= sizeof(vap->u.sta_info.security.u.key.key) ||
+        ((is_sec_mode_personal(enum_sec) || enum_sec == wifi_security_mode_wpa3_compatibility) &&
+            passphrase_len == 0)) {
+        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Invalid STA passphrase length\n",
+            __func__, __LINE__);
         return webconfig_error_translate_from_easymesh;
     }
 
@@ -3057,18 +3102,9 @@ webconfig_error_t translate_em_common_to_sta_info_common(wifi_vap_info_t *vap, c
     snprintf(vap->u.sta_info.ssid, sizeof(vap->u.sta_info.ssid), "%s", vap_row->ssid);
     memcpy(vap->u.sta_info.bssid, vap_row->bssid.mac, sizeof(mac_address_t));
 
-    /*
-    if ((key_mgmt_conversion(&enum_sec, &len, STRING_TO_ENUM, vap_row->num_fronthaul_akms, (char(*)[])vap_row->fronthaul_akm)) != RETURN_OK) {
-        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d failed top convert key mgmt: "
-                "security mode 0x%x\n", __func__, __LINE__, vap->u.sta_info.security.mode);
-        return webconfig_error_translate_from_easymesh;
-    }
-
     vap->u.sta_info.security.mode = enum_sec;
+    update_security_from_easymesh(&vap->u.sta_info.security, vap_row->mesh_sta_passphrase);
 
-    // Copy Passphrase
-    snprintf(vap->u.sta_info.security.u.key.key, sizeof(vap->u.sta_info.security.u.key.key), "%s", vap_row->mesh_sta_passphrase);
-    */
     return webconfig_error_none;
 }
 // translate_em_bss_to_private_vap_info() em_bss_info_t data elements of wifi_vap_info_t of Onewifi for private vaps
