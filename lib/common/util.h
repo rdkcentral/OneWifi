@@ -123,7 +123,7 @@ ssize_t strscpy(char *dest, const char *src, size_t size);
 ssize_t strscpy_len(char *dest, const char *src, size_t size, ssize_t src_len);
 #define STRSCAT(dest, src)  strscat((dest), (src), sizeof(dest))
 ssize_t strscat(char *dest, const char *src, size_t size);
-char *strschr(const char *s, int c, size_t n);
+const char *strschr(const char *s, int c, size_t n);
 char *strsrchr(const char *s, int c, size_t n);
 #define strdupafree(s) ({ char *__p = s, *__q = __p ? strdupa(__p) : NULL; free(__p); __q; })
 char *strfmt(const char *fmt, ...) __attribute__ ((format(printf, 1, 2)));
