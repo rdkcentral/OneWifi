@@ -2042,6 +2042,7 @@ static void meshStatusHandler(char *event_name, bus_data_prop_t *p_data, void *u
  * a new WEI RFC parameter only requires one new table row.
  * ============================================================ */
 #define WEI_THRESHOLD_MAX 100
+#define WEI_WHITELIST_MAX_MACS 14
 
 #define WEI_FIELD(path, ftype, member) \
     { (path), (ftype), offsetof(wei_rfc_dml_parameters_t, member), sizeof(((wei_rfc_dml_parameters_t *)0)->member) }
@@ -2173,6 +2174,31 @@ static bus_error_t wei_set_param(char *event_name, raw_data_t *p_data, bus_user_
         if (p_data->data_type != bus_data_type_string || p_data->raw_data.bytes == NULL) {
             wifi_util_error_print(WIFI_CTRL, "%s:%d %s expects string\n", __func__, __LINE__, event_name);
             return bus_error_invalid_input;
+        }
+        if (strcmp(event_name, WEI_SC_CLIENT_WHITELIST_DMPATH) == 0 ||
+            strcmp(event_name, WEI_GC_CLIENT_WHITELIST_DMPATH) == 0 ||
+            strcmp(event_name, WEI_LQ_CLIENT_WHITELIST_DMPATH) == 0) {
+            const char *whitelist = (const char *)p_data->raw_data.bytes;
+            const size_t whitelist_len = strlen(whitelist);
+            size_t mac_count = whitelist_len ? 1U : 0U;
+
+            for (const char *ch = whitelist; *ch; ++ch) {
+                if (*ch == ',')
+                    ++mac_count;
+            }
+            if (mac_count > WEI_WHITELIST_MAX_MACS) {
+                wifi_util_error_print(WIFI_CTRL,
+                    "%s:%d %s accepts at most %d MAC addresses; received %zu. "
+                    "Whitelist update rejected.\n",
+                    __func__, __LINE__, event_name, WEI_WHITELIST_MAX_MACS, mac_count);
+                return bus_error_invalid_input;
+            }
+            if (whitelist_len >= sizeof(upd.sval)) {
+                wifi_util_error_print(WIFI_CTRL,
+                    "%s:%d %s exceeds the %zu-character limit. Whitelist update rejected.\n",
+                    __func__, __LINE__, event_name, sizeof(upd.sval) - 1);
+                return bus_error_invalid_input;
+            }
         }
         snprintf(upd.sval, sizeof(upd.sval), "%s", (char *)p_data->raw_data.bytes);
         break;
