@@ -2459,6 +2459,19 @@ webconfig_error_t fill_ap_mld_info_from_vap(em_ap_mld_info_t *ap_info, wifi_vap_
     return webconfig_error_none;
 }
 
+/* MLD unit of the platform that stands for the AP MLD of a haul type. */
+static unsigned int mld_unit_from_haul_type(em_haul_type_t haul_type)
+{
+    switch (haul_type) {
+    case em_haul_type_fronthaul:
+        return 0;
+    case em_haul_type_backhaul:
+        return 1;
+    default:
+        return UNDEFINED_MLD_ID;
+    }
+}
+
 webconfig_error_t update_vap_with_ap_mld_info(wifi_vap_info_t *vap,
     webconfig_external_easymesh_t *proto, radio_interface_mapping_t *radio_iface_map)
 {
@@ -2470,8 +2483,9 @@ webconfig_error_t update_vap_with_ap_mld_info(wifi_vap_info_t *vap,
 
     uint8_mac_to_string_mac(vap->u.bss_info.bssid, bssid_mac_str);
 
-    // Default to disabled; based on AP MLD info enable MLD.
+    // Default to disabled and out of every MLD unit; based on AP MLD info enable MLD.
     vap->u.bss_info.mld_info.common_info.mld_enable = false;
+    vap->u.bss_info.mld_info.common_info.mld_id = UNDEFINED_MLD_ID;
 
     haul_type = em_haul_type_max;
     convert_vap_name_to_hault_type(&haul_type, (char *)vap->vap_name);
@@ -2508,9 +2522,15 @@ webconfig_error_t update_vap_with_ap_mld_info(wifi_vap_info_t *vap,
         if (memcmp(ap_mld_info->affiliated_ap[i].ruid.mac, vap_ruid_mac, sizeof(mac_address_t)) ==
             0) {
             vap->u.bss_info.mld_info.common_info.mld_enable = true;
+            /* The links of an MLD are grouped by MLD unit. A link without a link ID takes its
+             * position in the AP MLD, not an ID kept from an earlier AP MLD: the group needs a
+             * main link (link 0). */
+            vap->u.bss_info.mld_info.common_info.mld_id = mld_unit_from_haul_type(haul_type);
             if (ap_mld_info->affiliated_ap[i].link_id_valid) {
                 vap->u.bss_info.mld_info.common_info.mld_link_id =
                     ap_mld_info->affiliated_ap[i].link_id;
+            } else {
+                vap->u.bss_info.mld_info.common_info.mld_link_id = i;
             }
             break;
         }

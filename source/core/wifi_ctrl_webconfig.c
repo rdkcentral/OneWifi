@@ -2779,6 +2779,79 @@ int webconfig_hal_mesh_backhaul_vap_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_de
     return webconfig_hal_vap_apply_by_name(ctrl, data, vap_names, num_vaps);
 }
 
+#if defined(CONFIG_IEEE80211BE)
+static void trigger_mlo_vap_reconfiguration(wifi_ctrl_t *ctrl, unsigned int radio_bitmap);
+
+/* Number of AP VAPs of all radios that are configured for an MLD unit. */
+static unsigned int count_mld_unit_members(unsigned int mld_id)
+{
+    unsigned int r_idx, k, count = 0;
+
+    for (r_idx = 0; r_idx < getNumberRadios(); r_idx++) {
+        wifi_vap_info_map_t *vap_map = get_wifidb_vap_map(r_idx);
+
+        if (vap_map == NULL) {
+            continue;
+        }
+        for (k = 0; k < vap_map->num_vaps; k++) {
+            if (!isVapSTAMesh(vap_map->vap_array[k].vap_index) &&
+                vap_map->vap_array[k].u.bss_info.mld_info.common_info.mld_id == mld_id) {
+                count++;
+            }
+        }
+    }
+    return count;
+}
+
+/* MLD unit and link ID of the AP VAPs of a radio, to tell which VAP moved between MLD units. */
+static unsigned int get_radio_mld_membership(wifi_vap_info_map_t *vap_map, wifi_mld_common_info_t *membership,
+    unsigned int size)
+{
+    unsigned int k, num = 0;
+
+    for (k = 0; k < vap_map->num_vaps && num < size; k++) {
+        if (isVapSTAMesh(vap_map->vap_array[k].vap_index)) {
+            continue;
+        }
+        membership[num++] = vap_map->vap_array[k].u.bss_info.mld_info.common_info;
+    }
+    return num;
+}
+
+/* The links of an MLD are on several radios, so the subdoc of one radio cannot resolve it. When the
+ * subdoc changed the MLD unit, link ID or MLD enable of a VAP, resolve the groups over all radios.
+ * A unit that does not have enough links yet waits for the subdoc of the other radio. */
+static void resolve_mld_groups_after_radio_vap_apply(wifi_ctrl_t *ctrl, wifi_vap_info_map_t *vap_map,
+    wifi_mld_common_info_t *old_membership, unsigned int old_num)
+{
+    wifi_mld_common_info_t new_membership[MAX_NUM_VAP_PER_RADIO];
+    unsigned int new_num, k;
+    bool resolve = false;
+
+    new_num = get_radio_mld_membership(vap_map, new_membership, MAX_NUM_VAP_PER_RADIO);
+    for (k = 0; k < new_num && k < old_num && resolve == false; k++) {
+        if (old_membership[k].mld_id == new_membership[k].mld_id &&
+            old_membership[k].mld_link_id == new_membership[k].mld_link_id &&
+            old_membership[k].mld_enable == new_membership[k].mld_enable) {
+            continue;
+        }
+        if (old_membership[k].mld_id < MLD_UNIT_COUNT) {
+            /* the unit the VAP left may have to be disabled */
+            resolve = true;
+        } else if (new_membership[k].mld_id < MLD_UNIT_COUNT &&
+            count_mld_unit_members(new_membership[k].mld_id) >= MIN_MLO_GROUP_SIZE) {
+            resolve = true;
+        }
+    }
+
+    if (resolve) {
+        wifi_util_info_print(WIFI_MGR, "%s:%d: MLD units of radio %u changed, resolving MLO groups\n", __func__,
+            __LINE__, vap_map->vap_array[0].radio_index);
+        trigger_mlo_vap_reconfiguration(ctrl, (1u << getNumberRadios()) - 1);
+    }
+}
+#endif /* CONFIG_IEEE80211BE */
+
 int webconfig_hal_multivap_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_data_t *data,
     webconfig_subdoc_type_t doc_type)
 {
@@ -2790,6 +2863,10 @@ int webconfig_hal_multivap_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_dat
     rdk_wifi_vap_map_t *mgr_vap_map = NULL;
     rdk_wifi_radio_t *scan_radio;
     int radio_index = -1;
+#if defined(CONFIG_IEEE80211BE)
+    wifi_mld_common_info_t old_membership[MAX_NUM_VAP_PER_RADIO];
+    unsigned int old_num;
+#endif /* CONFIG_IEEE80211BE */
 
     if (doc_type == webconfig_subdoc_type_vap_5G) {
         for (scan_radio_index = 0; scan_radio_index < getNumberRadios();
@@ -2839,9 +2916,18 @@ int webconfig_hal_multivap_apply(wifi_ctrl_t *ctrl, webconfig_subdoc_decoded_dat
         vap_names[num_vaps] = mgr_vap_map->rdk_vap_array[index].vap_name;
         num_vaps++;
     }
+
+#if defined(CONFIG_IEEE80211BE)
+    old_num = get_radio_mld_membership(&mgr_vap_map->vap_map, old_membership, MAX_NUM_VAP_PER_RADIO);
+#endif /* CONFIG_IEEE80211BE */
+
     if (webconfig_hal_vap_apply_by_name(ctrl, data, vap_names, num_vaps) != RETURN_OK) {
         return RETURN_ERR;
     }
+
+#if defined(CONFIG_IEEE80211BE)
+    resolve_mld_groups_after_radio_vap_apply(ctrl, &mgr_vap_map->vap_map, old_membership, old_num);
+#endif /* CONFIG_IEEE80211BE */
 
     return webconfig_hal_repurposed_vap_request_apply(ctrl, data);
 }
