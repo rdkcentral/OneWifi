@@ -41,7 +41,6 @@
 #include <cjson/cJSON.h>
 #include "wifi_webconfig.h"
 #include "ctype.h"
-#include "const.h"
 #include "wifi_ctrl.h"
 #include "wifi_util.h"
 #include "schema.h"
@@ -344,7 +343,6 @@ void default_em_device_info(em_device_info_t  *device_info, em_ieee_1905_securit
     device_info->sec_1905.encr_flags = 0;
     device_info->sec_1905.conn_flags = 0;
     device_info->sec_1905.cfg_methods = 0;
-    memcpy(security_info->id, device_info->intf.mac,sizeof(mac_address_t));
     security_info->sec_cap.onboarding_proto = 0;
     security_info->sec_cap.integrity_algo = 0;
     security_info->sec_cap.encryption_algo = 0;
@@ -375,7 +373,7 @@ populate_device_mlo_capabilities(em_device_info_t *device_info,
     for (i = 0; i < num_radios; i++) {
         radio = &decoded_params->radios[i];
 
-        radio_index = convert_radio_name_to_radio_index(radio->name);
+        radio_index = convert_radio_name_to_radio_index((char *)radio->name);
         if (radio_index < 0 || (unsigned int)radio_index >= MAX_NUM_RADIOS) {
             continue;
         }
@@ -403,11 +401,11 @@ populate_device_mlo_capabilities(em_device_info_t *device_info,
 // This routine converts DML webconfig subdoc values to em_device_info_t,em_network_info_t easymesh structures
 webconfig_error_t   translate_device_object_to_easymesh_for_dml(webconfig_subdoc_data_t *data)
 {
-    em_device_info_t  *device_info;
-    em_network_info_t *network_info;
-    em_ieee_1905_security_info_t *security_info;
+    em_device_info_t *device_info = NULL;
+    em_network_info_t *network_info = NULL;
+    em_ieee_1905_security_info_t *security_info = NULL;
 
-    webconfig_external_easymesh_t *proto;
+    webconfig_external_easymesh_t *proto = NULL;
     rdk_wifi_radio_t *radio;
     bool dfs_enable = false;
     wifi_platform_property_t *wifi_prop = &data->u.decoded.hal_cap.wifi_prop;
@@ -447,9 +445,6 @@ webconfig_error_t   translate_device_object_to_easymesh_for_dml(webconfig_subdoc
     snprintf(device_info->manufacturer_model, sizeof(device_info->manufacturer_model), "%s", wifi_prop->manufacturerModel);
     snprintf(device_info->manufacturer, sizeof(device_info->manufacturer), "%s", wifi_prop->manufacturer);
     snprintf(device_info->serial_number, sizeof(device_info->serial_number), "%s", wifi_prop->serialNo);
-    memcpy(device_info->intf.mac, wifi_prop->al_1905_mac, sizeof(mac_address_t));
-    memcpy(device_info->backhaul_alid.mac, wifi_prop->al_1905_mac, sizeof(mac_address_t));
-    interfacename_from_mac((const mac_address_t *)device_info->backhaul_alid.mac,device_info->backhaul_alid.name);
     //proto->set_num_radio(proto->data_model, wifi_prop->numRadios);
     /* Report the device's regulatory country as Network.Device.{i}.CountryCode.
        Default to US, override only for an in range enum (conversion does not bounds check). */
@@ -472,11 +467,8 @@ webconfig_error_t   translate_device_object_to_easymesh_for_dml(webconfig_subdoc
     populate_device_mlo_capabilities(device_info, decoded_params, wifi_prop);
 
     // Fill the network_info structure
-    memcpy(network_info->colocated_agent_id.mac, wifi_prop->al_1905_mac, sizeof(mac_address_t));
-    interfacename_from_mac((const mac_address_t *)network_info->colocated_agent_id.mac,network_info->colocated_agent_id.name);
     memcpy(network_info->ctrl_id.mac, wifi_prop->cm_mac, sizeof(mac_address_t));
     interfacename_from_mac((const mac_address_t *)network_info->ctrl_id.mac,network_info->ctrl_id.name);
-    uint8_mac_to_string_mac(network_info->colocated_agent_id.mac,network_info->id);
 
     return webconfig_error_none;
 }
@@ -486,15 +478,13 @@ webconfig_error_t translate_radio_object_to_easymesh_for_radio(webconfig_subdoc_
 {
     em_radio_info_t *em_radio_info;
     em_op_class_info_t *em_op_class_info;
-    unsigned int radio_index = 0, bss_count = 0, per_radio_subdoc = 0, freq_band = 0, radio_count = 0;
+    unsigned int radio_index = 0, per_radio_subdoc = 0, freq_band = 0, radio_count = 0;
     rdk_wifi_radio_t *radio;
-    wifi_vap_info_t *vap;
-    wifi_vap_info_map_t *vap_map;
     radio_interface_mapping_t *radio_iface_map;
     webconfig_external_easymesh_t *proto;
     wifi_radio_operationParam_t *oper_param;
     webconfig_subdoc_decoded_data_t *decoded_params;
-    unsigned int no_of_opclass = 0, i = 0, j = 0, index = 0;
+    unsigned int no_of_opclass = 0, i = 0;
 
     decoded_params = &data->u.decoded;
     if (decoded_params == NULL) {
@@ -540,6 +530,7 @@ webconfig_error_t translate_radio_object_to_easymesh_for_radio(webconfig_subdoc_
         }
         radio_index = convert_radio_name_to_radio_index(decoded_params->radios[index].name);
         em_radio_info->enabled = oper_param->enable;
+        em_radio_info->transmit_power_limit = (int)oper_param->transmitPower;
 
         if (oper_param->band == WIFI_FREQUENCY_2_4_BAND) {
             em_radio_info->band = em_freq_band_24;
@@ -573,7 +564,7 @@ webconfig_error_t translate_radio_object_to_easymesh_for_radio(webconfig_subdoc_
             em_op_class_info->op_class = oper_param->operatingClasses[i].opClass;
             em_op_class_info->max_tx_power = oper_param->operatingClasses[i].maxTxPower;
             em_op_class_info->num_channels = oper_param->operatingClasses[i].numberOfNonOperChan;
-            for(int k = 0; k < oper_param->operatingClasses[i].numberOfNonOperChan; k++) {
+            for (unsigned int k = 0; k < oper_param->operatingClasses[i].numberOfNonOperChan; k++) {
                 em_op_class_info->channels[k] = oper_param->operatingClasses[i].nonOperable[k];
             }
             no_of_opclass++;
@@ -1321,6 +1312,7 @@ webconfig_error_t translate_radio_object_to_easymesh_for_dml(webconfig_subdoc_da
             continue;
         }
         em_radio_info->enabled = oper_param->enable;
+        em_radio_info->transmit_power_limit = (int)oper_param->transmitPower;
         //translate frequency band of wifi_freq_bands_t to em_freq_band_t specified in IEEE-1905-1-2013 table 6-23 
         if (oper_param->band == WIFI_FREQUENCY_2_4_BAND) {
             em_radio_info->band = em_freq_band_24;
@@ -1354,7 +1346,7 @@ webconfig_error_t translate_radio_object_to_easymesh_for_dml(webconfig_subdoc_da
             em_op_class_info->op_class = oper_param->operatingClasses[j].opClass;
             em_op_class_info->max_tx_power = oper_param->operatingClasses[j].maxTxPower;
             em_op_class_info->num_channels = oper_param->operatingClasses[j].numberOfNonOperChan;
-            for(int i = 0; i < oper_param->operatingClasses[j].numberOfNonOperChan; i++) {
+            for (unsigned int i = 0; i < oper_param->operatingClasses[j].numberOfNonOperChan; i++) {
                 em_op_class_info->channels[i] = oper_param->operatingClasses[j].nonOperable[i];
             }
 			op_class_count++;
@@ -1492,17 +1484,28 @@ static webconfig_error_t fill_assoc_sta_mld_info_from_assoc_dev(
     memset(sta_mld_info, 0, sizeof(em_assoc_sta_mld_info_t));
     memcpy(sta_mld_info->mac_addr, assoc_dev_data->dev_stats.cli_MACAddress, sizeof(mac_address_t));
 
+    /*
+     * EasyMesh Client Association Event (and Affiliated STA Metrics) require a real
+     * AP MLD MAC when the client is reported as MLD. WiFi_IsValidMacAddr() only checks
+     * string format, so 00:00:00:00:00:00 passes — match fill_ap_mld_info_from_vap and
+     * refuse to publish an assoc-STA-MLD row without a non-zero AP MLD MAC. Caller then
+     * skips update_assoc_sta_mld_info; Topology Notification uses link BSS encoding.
+     */
+    static const mac_address_t zero_mac = { 0 };
     uint8_mac_to_string_mac(vap->u.bss_info.bssid, bssid_mac_str);
-    wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d: Found AP MLD information for bssid=%s\n", __func__,
-        __LINE__, bssid_mac_str);
     uint8_mac_to_string_mac(vap->u.bss_info.mld_info.common_info.mld_addr, ap_mld_mac_str);
-    if (WiFi_IsValidMacAddr(ap_mld_mac_str)) {
-        memcpy(sta_mld_info->ap_mld_mac_addr, vap->u.bss_info.mld_info.common_info.mld_addr,
-            sizeof(mac_address_t));
-    } else {
-        wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d: No AP MLD MAC available for bssid %s\n",
-            __func__, __LINE__, bssid_mac_str);
+    if (!WiFi_IsValidMacAddr(ap_mld_mac_str) ||
+        memcmp(vap->u.bss_info.mld_info.common_info.mld_addr, zero_mac,
+            sizeof(mac_address_t)) == 0) {
+        wifi_util_error_print(WIFI_WEBCONFIG,
+            "%s:%d: No usable AP MLD MAC for bssid %s (mld_addr=%s); skip assoc STA MLD update\n",
+            __func__, __LINE__, bssid_mac_str, ap_mld_mac_str);
+        return webconfig_error_translate_to_easymesh;
     }
+    memcpy(sta_mld_info->ap_mld_mac_addr, vap->u.bss_info.mld_info.common_info.mld_addr,
+        sizeof(mac_address_t));
+    wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d: AP MLD MAC %s for bssid=%s\n", __func__,
+        __LINE__, ap_mld_mac_str, bssid_mac_str);
 
     sta_mld_info->str = (assoc_dev_data->mld_info.cli_MLModeCapa & STR) ? true : false;
     sta_mld_info->nstr = (assoc_dev_data->mld_info.cli_MLModeCapa & NSTR) ? true : false;
@@ -1518,12 +1521,36 @@ static webconfig_error_t fill_assoc_sta_mld_info_from_assoc_dev(
     return webconfig_error_none;
 }
 
+/* em_sta_info_t.frame_body is a fixed array in older unified-wifi-mesh and a pointer to a
+ * variable sized body in newer ones. Support both so the build does not depend on merge order. */
+static void easymesh_sta_set_frame_body(em_sta_info_t *info, unsigned char *body, unsigned int len)
+{
+    /* The array is far larger than a pointer, so its size tells the two layouts apart. */
+    if (sizeof(info->frame_body) == sizeof(unsigned char *)) {
+        /* The pointer only borrows the caller's frame, the receiver copies it. */
+        memcpy(&info->frame_body, &body, sizeof(body));
+        info->frame_body_len = (body != NULL) ? len : 0;
+    } else {
+        size_t copy_len = (body != NULL) ? len : 0;
+
+        if (copy_len > sizeof(info->frame_body)) {
+            copy_len = sizeof(info->frame_body);
+        }
+        memset(&info->frame_body, 0, sizeof(info->frame_body));
+        if (copy_len > 0) {
+            memcpy(&info->frame_body, body, copy_len);
+        }
+        info->frame_body_len = (unsigned int)copy_len;
+    }
+}
+
 //Converting data elements of assoc client stats to em_sta_info_t of easymesh
 webconfig_error_t translate_associated_clients_to_easymesh_sta_info(webconfig_subdoc_data_t *data)
 {
     em_sta_info_t *em_sta_dev_info = NULL;
     unsigned int associated_client_count = 0;
-    unsigned int i = 0, j = 0, tag_len = 0, fixed_len = 0;
+    unsigned int i = 0, j = 0, tag_len = 0, fixed_len = 0, frame_len = 0;
+    hash_map_t *sta_map = NULL;
     webconfig_subdoc_decoded_data_t *decoded_params = NULL;
     rdk_wifi_radio_t *radio = NULL;
     wifi_vap_info_map_t *vap_map = NULL;
@@ -1531,7 +1558,6 @@ webconfig_error_t translate_associated_clients_to_easymesh_sta_info(webconfig_su
     assoc_dev_data_t *assoc_dev_data = NULL;
     rdk_wifi_vap_info_t *rdk_vap_info = NULL;
     webconfig_external_easymesh_t *proto = NULL;
-    mac_addr_str_t sta_str, bss_str, radio_str;
     struct ieee80211_mgmt *mgmt = NULL;
 
     decoded_params = &data->u.decoded;
@@ -1569,8 +1595,12 @@ webconfig_error_t translate_associated_clients_to_easymesh_sta_info(webconfig_su
                 return webconfig_error_translate_to_easymesh;
             }
 
-            if (rdk_vap_info->associated_devices_diff_map != NULL) {
-                assoc_dev_data = hash_map_get_first(rdk_vap_info->associated_devices_diff_map);
+            /* A full document carries its clients in associated_devices_map */
+            sta_map = (decoded_params->assoclist_notifier_type == assoclist_notifier_full) ?
+                rdk_vap_info->associated_devices_map :
+                rdk_vap_info->associated_devices_diff_map;
+            if (sta_map != NULL) {
+                assoc_dev_data = hash_map_get_first(sta_map);
                 while (assoc_dev_data != NULL) {
                     if (associated_client_count >= WEBCONFIG_MAX_ASSOCIATED_CLIENTS) {
                         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Exceeded max number of associated clients %d, vap_name '%s'\n", __func__, __LINE__, WEBCONFIG_MAX_ASSOCIATED_CLIENTS, rdk_vap_info->vap_name);
@@ -1586,7 +1616,6 @@ webconfig_error_t translate_associated_clients_to_easymesh_sta_info(webconfig_su
                     memset(em_sta_dev_info, 0, sizeof(em_sta_info_t));
 
                     em_radio_info_t *radio_info = proto->get_radio_info(proto->data_model, vap->radio_index);
-                    em_bss_info_t *bss_info = proto->get_bss_info(proto->data_model, rdk_vap_info->vap_index);
                     proto->set_num_radio(proto->data_model, decoded_params->num_radios);
                     proto->set_num_bss(proto->data_model, radio->vaps.num_vaps);
                     printf("%s:%d: client_state: %d\n", __func__, __LINE__, assoc_dev_data->client_state);
@@ -1616,15 +1645,32 @@ webconfig_error_t translate_associated_clients_to_easymesh_sta_info(webconfig_su
                         return webconfig_error_translate_to_easymesh;
                     }
                     mgmt = (struct ieee80211_mgmt *) assoc_dev_data->sta_data.msg_data.data;
-                    tag_len = assoc_dev_data->sta_data.msg_data.frame.len - IEEE80211_HDRLEN - sizeof(mgmt->u.assoc_req);
                     /* Store the full 802.11 association request frame body:
                      * fixed fields (capab_info 2B + listen_interval 2B) followed by IEs. */
                     fixed_len = (unsigned int)sizeof(mgmt->u.assoc_req);
-                    if (fixed_len + tag_len > EM_MAX_FRAME_BODY_LEN) {
-                        tag_len = EM_MAX_FRAME_BODY_LEN - fixed_len;
+                    frame_len = (unsigned int)assoc_dev_data->sta_data.msg_data.frame.len;
+                    if (frame_len == 0) {
+                        /* Removal records, and some connect records, carry no FrameData. Still
+                         * forward the client state, with the empty frame body the receiver
+                         * expects (NULL body, zero length). */
+                        easymesh_sta_set_frame_body(em_sta_dev_info, NULL, 0);
+                    } else if ((frame_len < IEEE80211_HDRLEN + fixed_len) || (frame_len > MAX_FRAME_SZ)) {
+                        wifi_util_error_print(WIFI_WEBCONFIG,
+                            "%s:%d: Invalid association frame length %u, skipping client\n",
+                            __func__, __LINE__, frame_len);
+                        free(em_sta_dev_info);
+                        assoc_dev_data = hash_map_get_next(sta_map, assoc_dev_data);
+                        continue;
+                    } else {
+                        tag_len = frame_len - IEEE80211_HDRLEN - fixed_len;
+                        if (fixed_len + tag_len > EM_MAX_FRAME_BODY_LEN) {
+                            tag_len = EM_MAX_FRAME_BODY_LEN - fixed_len;
+                        }
+                        /* put_sta_info() copies the frame into the data model, so the stored
+                         * frame is only borrowed here and nothing needs to be freed. */
+                        easymesh_sta_set_frame_body(em_sta_dev_info,
+                            (unsigned char *)&mgmt->u.assoc_req, fixed_len + tag_len);
                     }
-                    memcpy(em_sta_dev_info->frame_body, &mgmt->u.assoc_req, fixed_len + tag_len);
-                    em_sta_dev_info->frame_body_len = fixed_len + tag_len;
 
                     if (assoc_dev_data->client_state == 0) {
                         em_sta_dev_info->associated = true;
@@ -1651,7 +1697,7 @@ webconfig_error_t translate_associated_clients_to_easymesh_sta_info(webconfig_su
                         }
                     }
                     associated_client_count++;
-                    assoc_dev_data = hash_map_get_next(rdk_vap_info->associated_devices_diff_map, assoc_dev_data);
+                    assoc_dev_data = hash_map_get_next(sta_map, assoc_dev_data);
                 }
             }
         }
@@ -1708,7 +1754,7 @@ webconfig_error_t translate_sta_object_to_easymesh_for_assocdev_stats(webconfig_
         return webconfig_error_translate_to_easymesh;
     }
 
-    for (unsigned int count = 0; count < sta_size; count++) {
+    for (int count = 0; count < sta_size; count++) {
         radio_info = proto->get_radio_info(proto->data_model, radio_index);
         bss_info = proto->get_bss_info(proto->data_model, vap_index);
         em_sta_dev_info = proto->get_sta_info(proto->data_model, client_stats[count].cli_MACAddress, \
@@ -1742,9 +1788,6 @@ webconfig_error_t translate_sta_object_to_easymesh_for_assocdev_stats(webconfig_
 #ifdef EM_APP
 webconfig_error_t translate_sta_link_metrics_object_to_easy_mesh_sta_info(webconfig_subdoc_data_t *data)
 {
-    time_t response_time;
-    struct tm *local_time;
-    char time_str[32] = {0};
     int sta_size = 0;
     em_sta_info_t *em_sta_dev_info;
     webconfig_external_easymesh_t *proto;
@@ -1777,7 +1820,7 @@ webconfig_error_t translate_sta_link_metrics_object_to_easy_mesh_sta_info(webcon
         return webconfig_error_translate_to_easymesh;
     }
 
-    for (unsigned int count = 0; count < sta_size; count++) {
+    for (int count = 0; count < sta_size; count++) {
         sta_stats = params->em_sta_link_metrics_rsp.per_sta_metrics[count];
         radio_info = proto->get_radio_info(proto->data_model, radio_index);
         bss_info = proto->get_bss_info(proto->data_model, vap_index);
@@ -1826,7 +1869,6 @@ webconfig_error_t translate_ap_metrics_report_to_easy_mesh_bss_info(webconfig_su
     em_radio_info_t *radio_info = NULL;
     em_sta_info_t *em_sta_dev_info = NULL;
     radio_metrics_t *radio_metrics = NULL;
-    mac_addr_str_t bss_str;
     uint32_t v;
 
     wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: translate_ap_metrics_report_to_easy_mesh_bss_info enter\n", __func__, __LINE__);
@@ -1854,7 +1896,7 @@ webconfig_error_t translate_ap_metrics_report_to_easy_mesh_bss_info(webconfig_su
 
     em_ap_report = &decoded_params->em_ap_metrics_report;
 
-    for (unsigned int i = 0; i < em_ap_report->radio_count; i++) {
+    for (int i = 0; i < em_ap_report->radio_count; i++) {
         radio_index = decoded_params->em_ap_metrics_report.radio_reports[i].radio_index;
         radio_metrics = &decoded_params->em_ap_metrics_report.radio_reports[i].radio_metrics;
 
@@ -2088,8 +2130,6 @@ webconfig_error_t translate_private_vap_info_to_em_bss_config(wifi_vap_info_t *v
 // translate_xhs_vap_info_to_em_bss_config() converts xhs data elements of wifi_vap_info_t to em_bss_info_t of  easymesh
 webconfig_error_t translate_xhs_vap_info_to_em_bss_config(wifi_vap_info_t *vap, const wifi_interface_name_idex_map_t *iface_map, em_bss_info_t      *vap_row, em_ssid_2_vid_map_info_t  *ssid_vid_map,  wifi_platform_property_t *wifi_prop)
 {
-    wifi_security_modes_t enum_sec;
-    int len = 0;
 
     if (translate_vap_info_to_em_common(vap, iface_map, vap_row, ssid_vid_map, wifi_prop) != webconfig_error_none) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation failed for common\n", __func__, __LINE__);
@@ -2115,8 +2155,6 @@ webconfig_error_t translate_xhs_vap_info_to_em_bss_config(wifi_vap_info_t *vap, 
 // translate_lnf_psk_vap_info_to_em_bss_config() converts lnf_psk data elements of wifi_vap_info_t to em_bss_info_t of  easymesh
 webconfig_error_t translate_lnf_psk_vap_info_to_em_bss_config(wifi_vap_info_t *vap, const wifi_interface_name_idex_map_t *iface_map, em_bss_info_t      *vap_row, em_ssid_2_vid_map_info_t  *ssid_vid_map, wifi_platform_property_t *wifi_prop)
 {
-    wifi_security_modes_t enum_sec;
-    int len = 0;
 
     if (translate_vap_info_to_em_common(vap, iface_map, vap_row,ssid_vid_map, wifi_prop) != webconfig_error_none) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation failed for common\n", __func__, __LINE__);
@@ -2140,8 +2178,6 @@ webconfig_error_t translate_lnf_psk_vap_info_to_em_bss_config(wifi_vap_info_t *v
 // translate_lnf_radius_vap_info_to_em_bss_config() converts lnf_radio data elements of wifi_vap_info_t to em_bss_info_t of  easymesh
 webconfig_error_t translate_lnf_radius_vap_info_to_em_bss_config(wifi_vap_info_t *vap, const wifi_interface_name_idex_map_t *iface_map, em_bss_info_t      *vap_row, em_ssid_2_vid_map_info_t  *ssid_vid_map, wifi_platform_property_t *wifi_prop)
 {
-    wifi_security_modes_t enum_sec;
-    int len = 0;
 
     if (translate_vap_info_to_em_common(vap, iface_map, vap_row, ssid_vid_map,wifi_prop) != webconfig_error_none) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation failed for common\n", __func__, __LINE__);
@@ -2188,14 +2224,153 @@ webconfig_error_t translate_mesh_backhaul_vap_info_to_em_bss_config(wifi_vap_inf
 // translate_mesh_sta_info_to_em_bss_config() converts mesh_sta data elements of wifi_vap_info_t to em_bss_info_t of  easymesh
 webconfig_error_t translate_mesh_sta_info_to_em_bss_config(wifi_vap_info_t *vap, const wifi_interface_name_idex_map_t *iface_map, em_bss_info_t      *vap_row, em_ssid_2_vid_map_info_t  *ssid_vid_map,wifi_platform_property_t *wifi_prop)
 {
-    wifi_security_modes_t enum_sec;
-    int len = 0;
 
     if (translate_sta_info_to_em_common(vap, iface_map, vap_row, ssid_vid_map, wifi_prop) != webconfig_error_none) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation failed for common\n", __func__, __LINE__);
         return webconfig_error_translate_to_easymesh;
     }
 
+    return webconfig_error_none;
+}
+
+webconfig_error_t fill_bsta_mld_info_from_vap(em_bsta_mld_info_t *bsta_info,
+    const wifi_vap_info_t *vap, const radio_interface_mapping_t *radio_iface_map,
+    wifi_platform_property_t *wifi_prop)
+{
+    static const mac_address_t zero_mac = { 0 };
+    const wifi_mld_info_sta_t *sta_mld;
+    wifi_multi_link_modes_t mld_modes = 0;
+    wifi_radio_capabilities_t *radio_cap;
+    mac_addr_str_t mac_str, ruid_mac_str, ap_mld_mac_str;
+    em_affiliated_bsta_info_t *affiliated_bsta;
+    const radio_interface_mapping_t *link_radio_map;
+    unsigned int i, j;
+
+    if (bsta_info == NULL || vap == NULL || radio_iface_map == NULL) {
+        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: input argument is NULL\n",
+            __func__, __LINE__);
+        return webconfig_error_translate_to_easymesh;
+    }
+
+    memset(bsta_info, 0, sizeof(*bsta_info));
+    sta_mld = &vap->u.sta_info.mld_info;
+
+    if (memcmp(sta_mld->local_addr, zero_mac, sizeof(mac_address_t)) != 0) {
+        memcpy(bsta_info->mac_addr, sta_mld->local_addr, sizeof(mac_address_t));
+    } else {
+        memcpy(bsta_info->mac_addr, sta_mld->common_info.mld_addr, sizeof(mac_address_t));
+    }
+    to_mac_str(bsta_info->mac_addr, mac_str);
+    bsta_info->mac_addr_valid = WiFi_IsValidMacAddr(mac_str) &&
+        memcmp(bsta_info->mac_addr, zero_mac, sizeof(mac_address_t)) != 0;
+
+    memcpy(bsta_info->ap_mld_mac_addr, sta_mld->peer_addr, sizeof(mac_address_t));
+    to_mac_str(bsta_info->ap_mld_mac_addr, mac_str);
+    bsta_info->ap_mld_mac_addr_valid = WiFi_IsValidMacAddr(mac_str) &&
+        memcmp(bsta_info->ap_mld_mac_addr, zero_mac, sizeof(mac_address_t)) != 0;
+
+    if (wifi_prop != NULL) {
+        radio_cap = get_radio_cap_from_radio_index(wifi_prop, vap->radio_index);
+        if (radio_cap != NULL) {
+            mld_modes = radio_cap->mldOperationalCap;
+        } else {
+            wifi_util_error_print(WIFI_WEBCONFIG,
+                "%s:%d: No radio capabilities found for radio_index=%u\n", __func__, __LINE__,
+                vap->radio_index);
+        }
+    }
+    bsta_info->str = (mld_modes & STR) != 0;
+    bsta_info->nstr = (mld_modes & NSTR) != 0;
+    bsta_info->emlsr = (mld_modes & eMLSR) != 0;
+    bsta_info->emlmr = (mld_modes & eMLMR) != 0;
+
+    if (sta_mld->num_links > MAX_NUM_RADIOS) {
+        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: Invalid MLD link count:%u\n", __func__,
+            __LINE__, sta_mld->num_links);
+        return webconfig_error_translate_to_easymesh;
+    }
+
+    for (i = 0; i < sta_mld->num_links; i++) {
+        const wifi_mld_link_info_t *link_info = &sta_mld->links[i];
+        if (memcmp(link_info->sta_link_addr, zero_mac, sizeof(mac_address_t)) == 0) {
+            continue;
+        }
+        link_radio_map = NULL;
+        for (j = 0; wifi_prop != NULL &&
+             j < sizeof(wifi_prop->radio_interface_map) / sizeof(wifi_prop->radio_interface_map[0]);
+             j++) {
+            if (wifi_prop->radio_interface_map[j].radio_index == link_info->radio_index) {
+                link_radio_map = &wifi_prop->radio_interface_map[j];
+                break;
+            }
+        }
+        if (link_radio_map == NULL) {
+            continue;
+        }
+        affiliated_bsta = &bsta_info->affiliated_bsta[bsta_info->num_affiliated_bsta];
+        if (mac_address_from_name(link_radio_map->interface_name, affiliated_bsta->ruid.mac) != 0) {
+            wifi_util_error_print(WIFI_WEBCONFIG,
+                "%s:%d: Unable to resolve radio interface %s\n", __func__, __LINE__,
+                link_radio_map->interface_name);
+            return webconfig_error_translate_to_easymesh;
+        }
+        snprintf(affiliated_bsta->ruid.name, sizeof(affiliated_bsta->ruid.name), "%s",
+            link_radio_map->radio_name);
+        memcpy(affiliated_bsta->mac_addr, link_info->sta_link_addr, sizeof(mac_address_t));
+        to_mac_str(affiliated_bsta->mac_addr, mac_str);
+        affiliated_bsta->mac_addr_valid = WiFi_IsValidMacAddr(mac_str) &&
+            memcmp(affiliated_bsta->mac_addr, zero_mac, sizeof(mac_address_t)) != 0;
+        wifi_util_dbg_print(WIFI_WEBCONFIG,
+            "%s:%d: BSTA vap:%s affiliated:%u radio_index:%u interface:%s "
+            "RUID:%s link_mac:%s valid:%d\n",
+            __func__, __LINE__, vap->vap_name, bsta_info->num_affiliated_bsta,
+            link_info->radio_index, link_radio_map->interface_name,
+            to_mac_str(affiliated_bsta->ruid.mac, ruid_mac_str), mac_str,
+            affiliated_bsta->mac_addr_valid);
+        bsta_info->num_affiliated_bsta++;
+    }
+
+    wifi_util_dbg_print(WIFI_WEBCONFIG,
+        "%s:%d: BSTA translated vap:%s MLD_MAC:%s valid:%d AP_MLD_MAC:%s valid:%d "
+        "STR:%d NSTR:%d EMLSR:%d EMLMR:%d affiliated:%u\n",
+        __func__, __LINE__, vap->vap_name, to_mac_str(bsta_info->mac_addr, mac_str),
+        bsta_info->mac_addr_valid, to_mac_str(bsta_info->ap_mld_mac_addr, ap_mld_mac_str),
+        bsta_info->ap_mld_mac_addr_valid, bsta_info->str, bsta_info->nstr, bsta_info->emlsr,
+        bsta_info->emlmr, bsta_info->num_affiliated_bsta);
+
+    return webconfig_error_none;
+}
+
+static webconfig_error_t update_bsta_mld_info_for_vap(webconfig_external_easymesh_t *proto,
+    const wifi_vap_info_t *vap, const radio_interface_mapping_t *radio_iface_map,
+    wifi_platform_property_t *wifi_prop)
+{
+    em_bsta_mld_info_t bsta_info;
+    webconfig_error_t ret;
+
+    if (proto == NULL || vap == NULL || radio_iface_map == NULL || wifi_prop == NULL) {
+        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: input argument is NULL\n", __func__,
+            __LINE__);
+        return webconfig_error_translate_to_easymesh;
+    }
+    if (is_vap_mesh_sta(wifi_prop, vap->vap_index) != TRUE ||
+        vap->u.sta_info.mld_info.common_info.mld_enable != true) {
+        return webconfig_error_none;
+    }
+
+    ret = fill_bsta_mld_info_from_vap(&bsta_info, vap, radio_iface_map, wifi_prop);
+    if (ret != webconfig_error_none) {
+        return ret;
+    }
+    if (proto->update_bsta_mld_info == NULL) {
+        wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: update_bsta_mld_info callback is NULL\n",
+            __func__, __LINE__);
+        return webconfig_error_translate_to_easymesh;
+    }
+
+    proto->update_bsta_mld_info(proto->data_model, &bsta_info);
+    wifi_util_dbg_print(WIFI_WEBCONFIG, "%s:%d: BSTA MLD info updated for vap %s\n", __func__,
+        __LINE__, vap->vap_name);
     return webconfig_error_none;
 }
 
@@ -2352,17 +2527,14 @@ webconfig_error_t update_vap_with_ap_mld_info(wifi_vap_info_t *vap,
 // translate_vap_object_to_easymesh_for_dml() converts DML data elements of wifi_vap_info_t to em_bss_info_t of  easymesh
 webconfig_error_t translate_vap_object_to_easymesh_for_dml(webconfig_subdoc_data_t *data)
 {
-    em_radio_info_t *em_radio_info;
     em_bss_info_t *em_bss_info;
     wifi_vap_info_map_t *vap_map;
     em_ssid_2_vid_map_info_t *ssid_vid_map = NULL;
-    em_ssid_2_vid_map_info_t *ssid_vid_row;
+    em_ssid_2_vid_map_info_t *ssid_vid_row = NULL;
     webconfig_external_easymesh_t *proto;
     webconfig_subdoc_decoded_data_t *decoded_params;
-    wifi_hal_capability_t *hal_cap;
     wifi_interface_name_idex_map_t *iface_map;
     radio_interface_mapping_t *radio_iface_map;
-    unsigned int count = 0;
     wifi_vap_info_t *vap;
     unsigned int i = 0,j = 0, k = 0, num_bss = 0, radio_index = 0;
     rdk_wifi_radio_t *radio;
@@ -2479,6 +2651,13 @@ webconfig_error_t translate_vap_object_to_easymesh_for_dml(webconfig_subdoc_data
                     (radio_index < MAX_NUM_RADIOS) ? &wifi_prop->radiocap[radio_index] : NULL,
                     &em_bss_info->eht_ops);
             }
+
+            if (is_vap_mesh_sta(wifi_prop, vap->vap_index) == TRUE) {
+                ret = update_bsta_mld_info_for_vap(proto, vap, radio_iface_map, wifi_prop);
+                if (ret != webconfig_error_none) {
+                    return ret;
+                }
+            }
         }
     }
     return webconfig_error_none;
@@ -2488,15 +2667,15 @@ webconfig_error_t translate_vap_object_to_easymesh_for_dml(webconfig_subdoc_data
 webconfig_error_t translate_vap_object_to_easymesh_bss_info(webconfig_subdoc_data_t *data,char *vap_name)
 {
     em_bss_info_t *vap_info_row;
-    em_ssid_2_vid_map_info_t *ssid_vid_row;
+    em_ssid_2_vid_map_info_t *ssid_vid_row = NULL;
     mac_address_t rmac;
     wifi_vap_info_map_t *vap_map;
     webconfig_external_easymesh_t *proto;
     webconfig_subdoc_decoded_data_t *decoded_params;
-    wifi_hal_capability_t *hal_cap;
     wifi_interface_name_idex_map_t *iface_map;
     radio_interface_mapping_t *radio_iface_map;
     wifi_vap_info_t *vap;
+    webconfig_error_t ret = webconfig_error_none;
     unsigned int i = 0,j = 0, k = 0, count = 0, radio_index = 0;
     rdk_wifi_radio_t *radio;
 
@@ -2507,7 +2686,6 @@ webconfig_error_t translate_vap_object_to_easymesh_bss_info(webconfig_subdoc_dat
     }
 
     proto = (webconfig_external_easymesh_t *)data->u.decoded.external_protos;
-    hal_cap = &data->u.decoded.hal_cap;
     if (proto == NULL) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: external_protos is NULL\n", __func__, __LINE__);
         return webconfig_error_translate_to_easymesh;
@@ -2607,6 +2785,11 @@ webconfig_error_t translate_vap_object_to_easymesh_bss_info(webconfig_subdoc_dat
                 fill_eht_ops_from_radio(&radio->oper,
                     (radio_index < MAX_NUM_RADIOS) ? &wifi_prop->radiocap[radio_index] : NULL,
                     &vap_info_row->eht_ops);
+            } else {
+                ret = update_bsta_mld_info_for_vap(proto, vap, radio_iface_map, wifi_prop);
+                if (ret != webconfig_error_none) {
+                    return ret;
+                }
             }
         }
     }
@@ -2616,14 +2799,12 @@ webconfig_error_t translate_vap_object_to_easymesh_bss_info(webconfig_subdoc_dat
 //translate_per_radio_vap_object_to_easymesh_bss_info() converts data elements of wifi_vap_info_t to em_bss_info_t of  easymesh
 webconfig_error_t translate_per_radio_vap_object_to_easymesh_bss_info(webconfig_subdoc_data_t *data, wifi_freq_bands_t freq_band)
 {
-    em_bss_info_t *em_vap_info;
     em_bss_info_t *vap_info_row;
-    em_ssid_2_vid_map_info_t *ssid_vid_row;
+    em_ssid_2_vid_map_info_t *ssid_vid_row = NULL;
     wifi_vap_info_map_t *vap_map;
     webconfig_external_easymesh_t *proto;
     webconfig_subdoc_decoded_data_t *decoded_params;
     wifi_vap_info_t *vap;
-    wifi_hal_capability_t *hal_cap;
     wifi_interface_name_idex_map_t *iface_map;
     radio_interface_mapping_t *radio_iface_map;
     mac_address_t rmac;
@@ -2639,7 +2820,6 @@ webconfig_error_t translate_per_radio_vap_object_to_easymesh_bss_info(webconfig_
     }
 
     proto = (webconfig_external_easymesh_t *)data->u.decoded.external_protos;
-    hal_cap = &data->u.decoded.hal_cap;
     if (proto == NULL) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: external_protos is NULL\n", __func__, __LINE__);
         return webconfig_error_translate_to_easymesh;
@@ -2748,11 +2928,10 @@ webconfig_error_t translate_per_radio_vap_object_to_easymesh_bss_info(webconfig_
             }
 
             if (is_vap_mesh_sta(wifi_prop, vap->vap_index) == TRUE) {
-                // To Do - Implementation similar to AP MLD once vap structure is updated with wifi7
-                // details for STA
-                // em_bsta_info_t *bsta_info;
-                // fill_bsta_info_from_vap(&bsta_info, vap, radio_iface_map);
-                // proto->update_bsta_info(proto->data_model, bsta_info);
+                ret = update_bsta_mld_info_for_vap(proto, vap, radio_iface_map, wifi_prop);
+                if (ret != webconfig_error_none) {
+                    return ret;
+                }
             } else {
                 if (vap->u.bss_info.mld_info.common_info.mld_enable == true) {
                     em_ap_mld_info_t ap_info;
@@ -2863,10 +3042,6 @@ webconfig_error_t translate_em_common_to_vap_info_common( wifi_vap_info_t *vap, 
 webconfig_error_t translate_em_common_to_sta_info_common(wifi_vap_info_t *vap, const em_bss_info_t *vap_row)
 {
 
-    wifi_security_modes_t enum_sec;
-    int len = 0;
-    unsigned k = 0;
-    radio_interface_mapping_t *radio_iface_map = NULL;
 
     if ((vap_row == NULL) || (vap == NULL)) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: input argument is NULL\n", __func__, __LINE__);
@@ -2896,8 +3071,6 @@ webconfig_error_t translate_em_common_to_sta_info_common(wifi_vap_info_t *vap, c
 // translate_em_bss_to_private_vap_info() em_bss_info_t data elements of wifi_vap_info_t of Onewifi for private vaps
 webconfig_error_t translate_em_bss_to_private_vap_info(wifi_vap_info_t *vap, const em_bss_info_t *vap_row)
 {
-    wifi_security_modes_t enum_sec;
-    int len = 0;
     if (translate_em_common_to_vap_info_common(vap, vap_row) != webconfig_error_none) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation failed for common\n", __func__, __LINE__);
         return webconfig_error_translate_from_easymesh;
@@ -2923,8 +3096,6 @@ webconfig_error_t translate_em_bss_to_private_vap_info(wifi_vap_info_t *vap, con
 // translate_em_bss_to_xhs_vap_info() em_bss_info_t data elements of wifi_vap_info_t of Onewifi for xhs vaps
 webconfig_error_t translate_em_bss_to_xhs_vap_info(wifi_vap_info_t *vap,  const em_bss_info_t *vap_row)
 {
-    wifi_security_modes_t enum_sec;
-    int len = 0;
     if (translate_em_common_to_vap_info_common(vap, vap_row) != webconfig_error_none) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation failed for common\n", __func__, __LINE__);
         return webconfig_error_translate_from_easymesh;
@@ -2949,8 +3120,6 @@ webconfig_error_t translate_em_bss_to_xhs_vap_info(wifi_vap_info_t *vap,  const 
 // translate_em_bss_to_lnf_psk_vap_info() em_bss_info_t data elements of wifi_vap_info_t of Onewifi for lnf_psk vaps
 webconfig_error_t translate_em_bss_to_lnf_psk_vap_info(wifi_vap_info_t *vap, const em_bss_info_t *vap_row)
 {
-    wifi_security_modes_t enum_sec;
-    int len = 0;
 
     if (translate_em_common_to_vap_info_common(vap, vap_row) != webconfig_error_none) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation failed for common\n", __func__, __LINE__);
@@ -2976,8 +3145,6 @@ webconfig_error_t translate_em_bss_to_lnf_psk_vap_info(wifi_vap_info_t *vap, con
 // translate_em_bss_to_lnf_radius_vap_info() em_bss_info_t data elements of wifi_vap_info_t of Onewifi for lnf_radius vaps
 webconfig_error_t translate_em_bss_to_lnf_radius_vap_info(wifi_vap_info_t *vap, const em_bss_info_t *vap_row)
 {
-    wifi_security_modes_t enum_sec;
-    int len = 0;
 
     if (translate_em_common_to_vap_info_common(vap, vap_row) != webconfig_error_none) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation failed for common\n", __func__, __LINE__);
@@ -3002,8 +3169,6 @@ webconfig_error_t translate_em_bss_to_lnf_radius_vap_info(wifi_vap_info_t *vap, 
 // translate_em_bss_to_mesh_backhaul_vap_info() em_bss_info_t data elements of wifi_vap_info_t of Onewifi for mesh_backhaul vaps
 webconfig_error_t translate_em_bss_to_mesh_backhaul_vap_info(wifi_vap_info_t *vap, const em_bss_info_t *vap_row)
 {
-    wifi_security_modes_t enum_sec;
-    int len = 0;
 
     if (translate_em_common_to_vap_info_common(vap, vap_row) != webconfig_error_none) {
         wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: Translation failed for common\n", __func__, __LINE__);
@@ -3027,8 +3192,6 @@ webconfig_error_t translate_em_bss_to_mesh_backhaul_vap_info(wifi_vap_info_t *va
 // translate_em_bss_to_mesh_sta_info() em_bss_info_t data elements of wifi_vap_info_t of Onewifi for mesh_sta vaps
 webconfig_error_t translate_em_bss_to_mesh_sta_info(wifi_vap_info_t *vap, const em_bss_info_t *vap_row)
 {
-    wifi_security_modes_t enum_sec;
-    int len = 0;
 
 
     if (translate_em_common_to_sta_info_common(vap, vap_row) != webconfig_error_none) {
@@ -3083,19 +3246,16 @@ webconfig_error_t translate_em_bss_to_mesh_sta_info(wifi_vap_info_t *vap, const 
 //translating easymesh bss info to onewifi for each vap in a radio
 webconfig_error_t translate_from_easymesh_bssinfo_to_vap_per_radio(webconfig_subdoc_data_t *data)
 {
-    em_bss_info_t *em_vap_info;
     em_bss_info_t *vap_info_row;
     wifi_vap_info_map_t *vap_map;
     webconfig_external_easymesh_t *proto;
     webconfig_subdoc_decoded_data_t *decoded_params;
     wifi_vap_info_t *vap;
-    unsigned int i = 0,j = 0, k = 0, count = 0, radio_index = 0;
+    unsigned int j = 0, k = 0, radio_index = 0;
     rdk_wifi_radio_t *radio;
-    wifi_hal_capability_t *hal_cap;
     decoded_params = &data->u.decoded;
     radio_interface_mapping_t *radio_iface_map;
     m2ctrl_radioconfig *radio_config;
-    mac_address_t mac;
     em_haul_type_t haultype;
     webconfig_error_t ret = webconfig_error_none;
 
@@ -3122,7 +3282,6 @@ webconfig_error_t translate_from_easymesh_bssinfo_to_vap_per_radio(webconfig_sub
 
     radio_config = proto->m2ctrl_radioconfig;
     wifi_platform_property_t *wifi_prop = &data->u.decoded.hal_cap.wifi_prop;
-    hal_cap =&data->u.decoded.hal_cap;
 
     if (data->type == webconfig_subdoc_type_vap_24G) {
         radio_index = 0;
@@ -3249,7 +3408,7 @@ webconfig_error_t translate_channel_stats_to_easymesh_channel_info(webconfig_sub
 {
     channel_scan_response_t *channel_st;
     webconfig_external_easymesh_t *proto;
-    int i, j, count = 0;
+    int j, count = 0;
 
     webconfig_subdoc_decoded_data_t *params = &data->u.decoded;
     if (params == NULL) {
@@ -3270,7 +3429,7 @@ webconfig_error_t translate_channel_stats_to_easymesh_channel_info(webconfig_sub
         return webconfig_error_translate_to_easymesh;
     }
 
-    for (i = 0; i < channel_st->num_results; i++) {
+    for (unsigned i = 0; i < channel_st->num_results; i++) {
 
         em_scan_result_t em_scan_result;
         channel_scan_result_t *src = &channel_st->results[i];
@@ -3335,7 +3494,6 @@ webconfig_error_t translate_channel_stats_to_easymesh_channel_info(webconfig_sub
 // translate_from_easymesh_bssinfo_to_vap_object() converts data elements of wifi_vap_info_t to em_bss_info_t of  easymesh
 webconfig_error_t translate_from_easymesh_bssinfo_to_vap_object(webconfig_subdoc_data_t *data,char *vap_name)
 {
-    em_bss_info_t     *em_vap_info;
     em_bss_info_t     *vap_info_row;
     wifi_vap_info_map_t *vap_map;
     webconfig_external_easymesh_t *proto;
@@ -3343,7 +3501,6 @@ webconfig_error_t translate_from_easymesh_bssinfo_to_vap_object(webconfig_subdoc
     wifi_vap_info_t *vap;
     unsigned int i = 0,j = 0, k = 0, count = 0, radio_index = 0;
     rdk_wifi_radio_t *radio;
-    wifi_hal_capability_t *hal_cap;
     decoded_params = &data->u.decoded;
     radio_interface_mapping_t *radio_iface_map;
     m2ctrl_radioconfig *radio_config;
@@ -3372,7 +3529,6 @@ webconfig_error_t translate_from_easymesh_bssinfo_to_vap_object(webconfig_subdoc
 
     radio_config = proto->m2ctrl_radioconfig;
     wifi_platform_property_t *wifi_prop = &data->u.decoded.hal_cap.wifi_prop;
-    hal_cap =&data->u.decoded.hal_cap;
     //Get the number of radios
     for (i = 0; i < decoded_params->num_radios; i++) {
         radio = &decoded_params->radios[i];
@@ -3489,7 +3645,6 @@ webconfig_error_t translate_radio_object_from_easymesh_to_radio(webconfig_subdoc
     wifi_radio_operationParam_t  *oper_param;
     webconfig_external_easymesh_t *proto;
     unsigned int i,j,radio_index, freq_band = 0, per_radio_subdoc = 0;
-    rdk_wifi_radio_t *radio;
     em_op_class_info_t *em_op_class_info;
     radio_interface_mapping_t *radio_iface_map;
     unsigned int num;
@@ -3531,7 +3686,6 @@ webconfig_error_t translate_radio_object_from_easymesh_to_radio(webconfig_subdoc
     }
 
     for (i = 0; i < decoded_params->num_radios; i++) {
-        radio = &decoded_params->radios[i];
         oper_param = &decoded_params->radios[i].oper;
         if ((per_radio_subdoc > 0) && (oper_param->band != freq_band)) {
             continue;
@@ -3601,7 +3755,6 @@ webconfig_error_t   translate_device_object_from_easymesh_to_dml(webconfig_subdo
     snprintf(wifi_prop->manufacturerModel, sizeof(wifi_prop->manufacturerModel), "%s", device_info->manufacturer_model);
     snprintf(wifi_prop->manufacturer, sizeof(wifi_prop->manufacturer), "%s", device_info->manufacturer);
     snprintf(wifi_prop->serialNo, sizeof(wifi_prop->serialNo), "%s", device_info->serial_number);
-    memcpy( wifi_prop->al_1905_mac, device_info->intf.mac, sizeof(mac_address_t));
     for (unsigned int i = 0; i < decoded_params->num_radios; i++) {
         radio = &decoded_params->radios[i];
         radio->oper.DfsEnabled =  device_info->dfs_enable;
@@ -3622,7 +3775,7 @@ webconfig_error_t   translate_radio_object_from_easymesh_to_dml(webconfig_subdoc
 //translate_vap_object_from_easymesh_to_dml() converts data elements of em_bss_info_t of  easymesh to Onewifi
 webconfig_error_t   translate_vap_object_from_easymesh_to_dml(webconfig_subdoc_data_t *data)
 {
-    em_bss_info_t     *em_vap_info;
+    em_bss_info_t *em_vap_info = NULL;
     em_bss_info_t     *vap_info_row;
     wifi_vap_info_map_t *vap_map;
     webconfig_external_easymesh_t *proto;
@@ -3659,20 +3812,21 @@ webconfig_error_t   translate_vap_object_from_easymesh_to_dml(webconfig_subdoc_d
         radio = &decoded_params->radios[i];
 
         vap_map = &radio->vaps.vap_map;
-        // em_vap_info = em_radio_data[i].bss_info;//Please add NULL check TBD-P
-        if (em_vap_info == NULL) {
-            wifi_util_error_print(WIFI_WEBCONFIG,"%s:%d: em_vap_info is NULL\n", __func__, __LINE__);
-            return webconfig_error_translate_from_easymesh;
-        }
         count = 0;
         for (j = 0; j < radio->vaps.num_vaps; j++) {
             //Get the corresponding vap
             vap = &vap_map->vap_array[j];
 
-            em_vap_info = proto->get_bss_info(proto->data_model, j);//Please add NULL check TBD-P
+            em_vap_info = proto->get_bss_info(proto->data_model, j);
             wifi_util_dbg_print(WIFI_WEBCONFIG,"%s:%d: vap->vap_name:%s \r\n", __func__, __LINE__, vap->vap_name);
             if (is_vap_hotspot(wifi_prop,vap->vap_index) == true) {
                 continue;
+            }
+
+            if (em_vap_info == NULL) {
+                wifi_util_error_print(WIFI_WEBCONFIG, "%s:%d: em_vap_info is NULL\n", __func__,
+                    __LINE__);
+                return webconfig_error_translate_from_easymesh;
             }
 
             // please move this code to specific vap function like ovsdb_translator

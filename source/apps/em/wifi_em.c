@@ -6,6 +6,8 @@
 #include "wifi_hal_ap.h"
 #include "wifi_mgr.h"
 #include "common/ieee802_11_defs.h"
+#include <limits.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <cjson/cJSON.h>
@@ -27,8 +29,51 @@
     18 // MAC address string length (xx:xx:xx:xx:xx:xx = 17 chars + null terminator)
 
 static bool is_monitor_done = false;
+static pthread_mutex_t monitor_done_lock = PTHREAD_MUTEX_INITIALIZER;
 static bool g_btm_pending_valid = false;
 static em_btm_req_ctrl_msg_t g_pending_btm;
+
+static bool wifi_em_refresh_tx_power(UINT tx_power[MAX_NUM_RADIOS], unsigned int *num_radios)
+{
+    unsigned int radio_count = getNumberRadios();
+
+    if (tx_power == NULL || num_radios == NULL) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: invalid arguments\n", __func__, __LINE__);
+        return false;
+    }
+    if (radio_count == 0 || radio_count > MAX_NUM_RADIOS) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: invalid radio count %u\n", __func__, __LINE__,
+            radio_count);
+        return false;
+    }
+
+    wifi_util_info_print(WIFI_EM, "%s:%d: refreshing transmit power from HAL for %u radios\n",
+        __func__, __LINE__, radio_count);
+
+    for (unsigned int i = 0; i < radio_count; i++) {
+        ULONG curr_txpower = 0;
+        int rc = wifi_hal_getRadioTransmitPower((INT)i, &curr_txpower);
+        if (rc != RETURN_OK) {
+            wifi_util_error_print(WIFI_EM,
+                "%s:%d: failed to read tx power for radio_index=%u (rc=%d)\n", __func__, __LINE__,
+                i, rc);
+            return false;
+        }
+        if (curr_txpower == 0 || curr_txpower > UINT_MAX) {
+            wifi_util_error_print(WIFI_EM,
+                "%s:%d: invalid tx power %lu for radio_index=%u\n", __func__, __LINE__,
+                curr_txpower, i);
+            return false;
+        }
+
+        tx_power[i] = (UINT)curr_txpower;
+        wifi_util_info_print(WIFI_EM, "%s:%d: radio_index=%u curr_txpower=%lu\n", __func__,
+            __LINE__, i, curr_txpower);
+    }
+
+    *num_radios = radio_count;
+    return true;
+}
 
 // Structure to track pending block timers
 typedef struct pending_block_node {
@@ -90,6 +135,16 @@ typedef struct {
     em_ap_report_callback_arg_t args;
     em_ap_radio_report_t radio_report[MAX_NUM_RADIOS];
 } em_ap_metrics_report_cache_t;
+
+typedef struct {
+    mac_addr_t bh_sta_mac_addr;
+    bssid_t target_bssid;
+    unsigned char op_class;
+    unsigned char channel_num;
+} bh_steering_req_t;
+
+// Content of the Backhaul Steering Request TLV, the agent sets it on the bus as is
+_Static_assert(sizeof(bh_steering_req_t) == 14, "bh_steering_req_t must match the TLV");
 
 // em_ap_metrics_report_cache_t em_ap_metrics_report_cache[MAX_NUM_RADIOS] = { 0 };
 em_ap_metrics_report_cache_t em_ap_metrics_report_cache = { 0 };
@@ -189,12 +244,12 @@ static int em_get_vap_index_from_bssid(mac_addr_t bssid)
 
     to_mac_str(bssid, search_str);
 
-    for (int i = 0; i < num_of_radios; i++) {
+    for (unsigned int i = 0; i < num_of_radios; i++) {
         vap_map = (wifi_vap_info_map_t *)get_wifidb_vap_map(i);
         if (vap_map == NULL) {
             continue;
         }
-        for (int j = 0; j < vap_map->num_vaps; j++) {
+        for (unsigned int j = 0; j < vap_map->num_vaps; j++) {
             if (isVapSTAMesh(vap_map->vap_array[j].vap_index)) {
                 continue;
             }
@@ -1714,6 +1769,55 @@ static int em_handle_failed_connection(wifi_app_t *app, void *arg)
     return em_publish_failed_connection(&fc);
 }
 
+/* Worst case is ~400 bytes: 2*17 (MACs) + 7 uint64 counters (20 digits each) + fixed JSON syntax. */
+#define EM_DISASSOC_STATS_JSON_MAX 512
+
+static int em_publish_client_disassoc_stats(const wifi_vap_info_t *vap_info,
+    const wifi_associated_dev3_t *dev3, int reason)
+{
+    wifi_ctrl_t *wifi_ctrl = get_wifictrl_obj();
+    raw_data_t rdata = { 0 };
+    mac_addr_str_t bssid_str, sta_str;
+    char json_buf[EM_DISASSOC_STATS_JSON_MAX];
+    int n;
+    bus_error_t rc;
+
+    to_mac_str((unsigned char *)vap_info->u.bss_info.bssid, bssid_str);
+    to_mac_str((unsigned char *)dev3->cli_MACAddress, sta_str);
+
+    n = snprintf(json_buf, sizeof(json_buf),
+        "{\"Version\":\"1.0\",\"SubDocName\":\"ClientDisassocStats\","
+        "\"BSSID\":\"%s\",\"STA MacAddress\":\"%s\",\"Reason Code\":%u,"
+        "\"Traffic Stats\":{\"BytesSent\":%llu,\"BytesReceived\":%llu,"
+        "\"PacketsSent\":%llu,\"PacketsReceived\":%llu,\"TxPacketsErrors\":%llu,"
+        "\"RxPacketsErrors\":%llu,\"RetransmissionCount\":%llu},"
+        "\"Affiliated STA Metrics\":[]}",
+        bssid_str, sta_str, (unsigned int)reason,
+        (unsigned long long)dev3->cli_BytesSent, (unsigned long long)dev3->cli_BytesReceived,
+        (unsigned long long)dev3->cli_PacketsSent, (unsigned long long)dev3->cli_PacketsReceived,
+        (unsigned long long)dev3->cli_ErrorsSent, (unsigned long long)dev3->cli_RxErrors,
+        (unsigned long long)dev3->cli_RetransCount);
+    if (n < 0 || n >= (int)sizeof(json_buf)) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: snprintf failed or truncated (n=%d)\n", __func__,
+            __LINE__, n);
+        return RETURN_ERR;
+    }
+
+    rdata.data_type = bus_data_type_string;
+    rdata.raw_data.bytes = (void *)json_buf;
+    rdata.raw_data_len = (size_t)n + 1;
+
+    rc = get_bus_descriptor()->bus_event_publish_fn(&wifi_ctrl->handle,
+        WIFI_EM_CLIENT_DISASSOC_STATS, &rdata);
+    if (rc != bus_error_success) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: bus_event_publish_fn failed rc=%d\n", __func__,
+            __LINE__, rc);
+        return RETURN_ERR;
+    }
+
+    return RETURN_OK;
+}
+
 static int em_handle_disassoc_device(wifi_app_t *app, void *arg)
 {
     assoc_dev_data_t *assoc_data = (assoc_dev_data_t *)arg;
@@ -1728,6 +1832,7 @@ static int em_handle_disassoc_device(wifi_app_t *app, void *arg)
     int arr_vap_index = -1;
     wifi_vap_info_t *vap_info = NULL;
     wifi_associated_dev3_timestamp_t *stats = NULL;
+    wifi_associated_dev3_t dev3;
 
     wifi_util_dbg_print(WIFI_EM, "%s:%d : Sta disassoc event \n", __func__, __LINE__);
 
@@ -1778,6 +1883,14 @@ static int em_handle_disassoc_device(wifi_app_t *app, void *arg)
     }
     wifi_util_dbg_print(WIFI_EM, "%s:%d: Sta Mac %s disassociated\n", __func__, __LINE__,
         sta_mac_str);
+
+    /* Only a cached entry carries counters; removing it also reports each association once. */
+    memcpy(&dev3, &stats->associated_dev3, sizeof(dev3));
+    free(stats);
+    if (em_publish_client_disassoc_stats(vap_info, &dev3, assoc_data->reason) != RETURN_OK) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: failed to publish %s\n", __func__, __LINE__,
+            WIFI_EM_CLIENT_DISASSOC_STATS);
+    }
 
     to_mac_str((unsigned char *)assoc_data->dev_stats.cli_MACAddress, client_mac);
     sta_client_info_t *t_sta_data = (sta_client_info_t *)hash_map_remove(
@@ -1874,7 +1987,7 @@ int em_client_diag_config_to_monitor_queue(wifi_app_t *app, wifi_monitor_data_t 
     int i = 0;
 
     em_route(&route);
-    if (em_common_config_to_monitor_queue(app, data) != RETURN_OK) {
+    if (em_common_config_to_monitor_queue(data, &app->data.u.em_data.em_config) != RETURN_OK) {
         wifi_util_error_print(WIFI_EM, "%s:%d em Config creation failed %d\r\n", __func__, __LINE__,
             stats_type_client);
         return RETURN_ERR;
@@ -3088,41 +3201,208 @@ static int em_toggle_disconn_steady_state(void *data, unsigned int len)
     return bus_error_success;
 }
 
-void handle_em_command_event(wifi_app_t *app, wifi_event_t *event)
+static wifi_vap_info_t *get_mesh_sta_vap_by_mac(wifi_mgr_t *mgr, unsigned char *mac)
 {
-    switch (event->sub_type) {
-    case wifi_event_type_notify_monitor_done:
-        is_monitor_done = TRUE;
-        {
-            wifi_mgr_t *wifi_mgr = get_wifimgr_obj();
-            unsigned int num_radios = getNumberRadios();
-            for (unsigned int i = 0; i < num_radios; i++) {
-                ULONG curr_txpower = 0;
-                int rc = wifi_hal_getRadioTransmitPower((INT)i, &curr_txpower);
-                if (rc != RETURN_OK) {
-                    wifi_util_error_print(WIFI_EM,
-                        "%s:%d: failed to read tx power for radio_index=%u (rc=%d)\n", __func__,
-                        __LINE__, i, rc);
-                    continue;
-                }
-                if (curr_txpower == 0) {
-                    wifi_util_error_print(WIFI_EM,
-                        "%s:%d: tx power reported as 0 for radio_index=%u; defaulting to 100\n",
-                        __func__, __LINE__, i);
-                    curr_txpower = 100;
-                }
+    unsigned int r, i, num_vaps;
 
-                pthread_mutex_lock(&wifi_mgr->data_cache_lock);
-                wifi_mgr->radio_config[i].oper.transmitPower = (UINT)curr_txpower;
-                pthread_mutex_unlock(&wifi_mgr->data_cache_lock);
-                wifi_util_info_print(WIFI_EM, "%s:%d: radio_index=%u curr_txpower=%lu\n", __func__,
-                    __LINE__, i, curr_txpower);
+    for (r = 0; r < getNumberRadios() && r < MAX_NUM_RADIOS; r++) {
+        num_vaps = mgr->radio_config[r].vaps.vap_map.num_vaps;
+        if (num_vaps > MAX_NUM_VAP_PER_RADIO) {
+            num_vaps = MAX_NUM_VAP_PER_RADIO;
+        }
+        for (i = 0; i < num_vaps; i++) {
+            wifi_vap_info_t *v = &mgr->radio_config[r].vaps.vap_map.vap_array[i];
+            if (vap_svc_is_mesh_ext(v->vap_index) && v->vap_mode == wifi_vap_mode_sta &&
+                memcmp(v->u.sta_info.mac, mac, sizeof(mac_addr_t)) == 0) {
+                return v;
             }
         }
+    }
+    return NULL;
+}
+
+// Global operating classes of Table E-4: 81-84 are 2.4 GHz, 115-130 are 5 GHz, 131-137 are 6 GHz.
+static bool em_op_class_is_in_band(unsigned char op_class, wifi_freq_bands_t band)
+{
+    if (op_class >= 81 && op_class <= 84) {
+        return band == WIFI_FREQUENCY_2_4_BAND;
+    }
+    if (op_class >= 115 && op_class <= 130) {
+        return band == WIFI_FREQUENCY_5_BAND || band == WIFI_FREQUENCY_5L_BAND || band == WIFI_FREQUENCY_5H_BAND;
+    }
+    if (op_class >= 131 && op_class <= 137) {
+        return band == WIFI_FREQUENCY_6_BAND;
+    }
+    return false;
+}
+
+// Reports the result of a backhaul steering request that is answered here, as the connection status of the target
+// BSSID.
+static void em_report_backhaul_steer_result(unsigned int vap_index, bssid_t target_bssid,
+    wifi_connection_status_t status)
+{
+    rdk_sta_data_t sta_data;
+
+    memset(&sta_data, 0, sizeof(rdk_sta_data_t));
+    sta_data.stats.vap_index = vap_index;
+    sta_data.stats.connect_status = status;
+    memcpy(sta_data.bss_info.bssid, target_bssid, sizeof(bssid_t));
+    em_handle_sta_conn_status(NULL, &sta_data);
+}
+
+static void em_handle_backhaul_steer(void *data, unsigned int len)
+{
+    bh_steering_req_t *req;
+    wifi_mgr_t *mgr;
+    wifi_ctrl_t *ctrl;
+    vap_svc_t *ext_svc;
+    wifi_vap_info_t *sta_vap;
+    wifi_vap_info_t steer_vap;
+    wifi_freq_bands_t band;
+    mac_addr_str_t sta_str, bssid_str;
+
+    if (data == NULL) {
+        wifi_util_error_print(WIFI_EM, "%s:%d NULL data pointer\n", __func__, __LINE__);
+        return;
+    }
+
+    if (len != sizeof(bh_steering_req_t)) {
+        wifi_util_error_print(WIFI_EM, "%s:%d Invalid length %u, expected %zu\n", __func__, __LINE__, len,
+            sizeof(bh_steering_req_t));
+        return;
+    }
+
+    req = (bh_steering_req_t *)data;
+    to_mac_str(req->bh_sta_mac_addr, sta_str);
+    to_mac_str(req->target_bssid, bssid_str);
+    wifi_util_info_print(WIFI_EM, "%s:%d BH Steer Request received: sta=%s target_bssid=%s op_class=%d channel=%d\n",
+        __func__, __LINE__, sta_str, bssid_str, req->op_class, req->channel_num);
+
+    mgr = (wifi_mgr_t *)get_wifimgr_obj();
+    if (mgr == NULL) {
+        wifi_util_error_print(WIFI_EM, "%s:%d wifi mgr object is NULL\n", __func__, __LINE__);
+        em_report_backhaul_steer_result(0, req->target_bssid, wifi_connection_status_ap_not_found);
+        return;
+    }
+
+    sta_vap = get_mesh_sta_vap_by_mac(mgr, req->bh_sta_mac_addr);
+    if (sta_vap == NULL) {
+        wifi_util_error_print(WIFI_EM, "%s:%d No mesh STA vap found for sta=%s\n", __func__, __LINE__, sta_str);
+        em_report_backhaul_steer_result(0, req->target_bssid, wifi_connection_status_ap_not_found);
+        return;
+    }
+
+    if (!is_bssid_valid(req->target_bssid) || (!sta_vap->u.sta_info.enabled && !sta_vap->u.sta_info.ignite_enabled)) {
+        wifi_util_error_print(WIFI_EM, "%s:%d sta=%s is disabled or target_bssid=%s is not valid\n", __func__, __LINE__,
+            sta_str, bssid_str);
+        em_report_backhaul_steer_result(sta_vap->vap_index, req->target_bssid, wifi_connection_status_ap_not_found);
+        return;
+    }
+
+    // Channel 0 stands for the current channel of the radio.
+    band = mgr->radio_config[sta_vap->radio_index].oper.band;
+    if (req->channel_num != 0 &&
+        (!em_op_class_is_in_band(req->op_class, band) ||
+            is_wifi_channel_valid(&mgr->hal_cap.wifi_prop, band, req->channel_num) != RETURN_OK)) {
+        wifi_util_error_print(WIFI_EM, "%s:%d sta=%s cannot operate on channel %d (op_class=%d)\n", __func__, __LINE__,
+            sta_str, req->channel_num, req->op_class);
+        em_report_backhaul_steer_result(sta_vap->vap_index, req->target_bssid, wifi_connection_status_disabled);
+        return;
+    }
+
+    wifi_util_info_print(WIFI_EM, "%s:%d Mesh STA vap_index=%d ssid='%s' -> target_bssid=%s\n", __func__, __LINE__,
+        sta_vap->vap_index, sta_vap->u.sta_info.ssid, bssid_str);
+
+    // Trigger the mesh STA connection state machine with the target BSSID.
+    steer_vap = *sta_vap;
+    memcpy(steer_vap.u.sta_info.bssid, req->target_bssid, sizeof(bssid_t));
+
+    ctrl = (wifi_ctrl_t *)get_wifictrl_obj();
+    if (ctrl == NULL) {
+        wifi_util_error_print(WIFI_EM, "%s:%d wifi ctrl object is NULL\n", __func__, __LINE__);
+        em_report_backhaul_steer_result(sta_vap->vap_index, req->target_bssid, wifi_connection_status_ap_not_found);
+        return;
+    }
+
+    ext_svc = get_svc_by_type(ctrl, vap_svc_type_mesh_ext);
+    if (ext_svc == NULL) {
+        wifi_util_error_print(WIFI_EM, "%s:%d mesh ext service not available\n", __func__, __LINE__);
+        em_report_backhaul_steer_result(sta_vap->vap_index, req->target_bssid, wifi_connection_status_ap_not_found);
+        return;
+    }
+
+    // Nothing to do when the STA is already connected to the target.
+    if (ext_svc->u.ext.conn_state == connection_state_connected &&
+        ext_svc->u.ext.connected_vap_index == sta_vap->vap_index &&
+        memcmp(ext_svc->u.ext.last_connected_bss.external_ap.bssid, req->target_bssid, sizeof(bssid_t)) == 0) {
+        wifi_util_info_print(WIFI_EM, "%s:%d sta=%s is already connected to target_bssid=%s\n", __func__, __LINE__,
+            sta_str, bssid_str);
+        em_report_backhaul_steer_result(sta_vap->vap_index, req->target_bssid, wifi_connection_status_connected);
+        return;
+    }
+
+    ext_svc->u.ext.new_bss_channel = (req->channel_num != 0) ? req->channel_num :
+                                                               mgr->radio_config[sta_vap->radio_index].oper.channel;
+    ext_svc->event_fn(ext_svc, wifi_event_type_webconfig, wifi_event_webconfig_set_data_sta_bssid, vap_svc_event_none,
+        &steer_vap);
+}
+
+bus_error_t em_backhaul_steer(char *name, raw_data_t *p_data, bus_user_data_t *user_data)
+{
+    char *pTmp = NULL;
+
+    (void)user_data;
+
+    if (!name) {
+        wifi_util_error_print(WIFI_EM, "%s:%d Property name is not found\n", __func__, __LINE__);
+        return bus_error_element_name_missing;
+    }
+
+    if (p_data == NULL) {
+        wifi_util_error_print(WIFI_EM, "%s:%d NULL p_data\n", __func__, __LINE__);
+        return bus_error_invalid_input;
+    }
+
+    pTmp = (char *)p_data->raw_data.bytes;
+    if ((p_data->data_type != bus_data_type_bytes) || (pTmp == NULL)) {
+        wifi_util_error_print(WIFI_EM, "%s:%d Wrong bus data_type:%x or null data\n", __func__, __LINE__,
+            p_data->data_type);
+        return bus_error_invalid_input;
+    }
+
+    if (p_data->raw_data_len != sizeof(bh_steering_req_t)) {
+        wifi_util_error_print(WIFI_EM, "%s:%d Invalid raw_data_len %u, expected %zu\n", __func__, __LINE__,
+            p_data->raw_data_len, sizeof(bh_steering_req_t));
+        return bus_error_invalid_input;
+    }
+
+    wifi_util_info_print(WIFI_EM, "%s:%d Pushing event to ctrl queue (len=%u)\n", __func__, __LINE__,
+        p_data->raw_data_len);
+    if (push_event_to_ctrl_queue(pTmp, p_data->raw_data_len, wifi_event_type_command, wifi_event_type_backhaul_steer,
+            NULL) != RETURN_OK) {
+        wifi_util_error_print(WIFI_EM, "%s:%d Failed to push the event to ctrl queue\n", __func__, __LINE__);
+        return bus_error_general;
+    }
+
+    return bus_error_success;
+}
+
+void handle_em_command_event(wifi_app_t *app, wifi_event_t *event)
+{
+    bool monitor_done;
+
+    switch (event->sub_type) {
+    case wifi_event_type_notify_monitor_done:
+        pthread_mutex_lock(&monitor_done_lock);
+        is_monitor_done = true;
+        pthread_mutex_unlock(&monitor_done_lock);
         break;
 
     case wifi_event_type_start_channel_scan:
-        if (is_monitor_done) {
+        pthread_mutex_lock(&monitor_done_lock);
+        monitor_done = is_monitor_done;
+        pthread_mutex_unlock(&monitor_done_lock);
+        if (monitor_done) {
             em_config_channel_scan(event->u.core_data.msg, event->u.core_data.len);
         }
         break;
@@ -3134,6 +3414,17 @@ void handle_em_command_event(wifi_app_t *app, wifi_event_t *event)
     case wifi_event_type_toggle_disconn_steady_state:
         em_toggle_disconn_steady_state(event->u.core_data.msg, event->u.core_data.len);
         break;
+
+    case wifi_event_type_backhaul_steer:
+        em_handle_backhaul_steer(event->u.core_data.msg, event->u.core_data.len);
+        break;
+
+    case wifi_event_type_backhaul_steer_result:
+        if (event->u.core_data.len == sizeof(rdk_sta_data_t)) {
+            em_handle_sta_conn_status(app, event->u.core_data.msg);
+        }
+        break;
+
     default:
         break;
     }
@@ -3319,8 +3610,8 @@ static int em_handle_connection_status(wifi_app_t *app, void *data)
 
     wifi_util_info_print(WIFI_EM,
         "%s:%d: Connection Status STA=%s BSSID=%s Status=%u Reason Present=%d Reason=%u\n",
-        __func__, __LINE__, to_mac_str(conn_status->sta_mac, sta_mac_str),
-        to_mac_str(conn_status->bssid, bssid_str), conn_status->status_code,
+        __func__, __LINE__, to_mac_str((unsigned char *)conn_status->sta_mac, sta_mac_str),
+        to_mac_str((unsigned char *)conn_status->bssid, bssid_str), conn_status->status_code,
         conn_status->reason_code_present, conn_status->reason_code);
 
     rdata.data_type = bus_data_type_bytes;
@@ -3402,6 +3693,104 @@ bus_error_t start_channel_scan(char *name, raw_data_t *p_data, bus_user_data_t *
     push_event_to_ctrl_queue((char *)pTmp, len, wifi_event_type_command,
         wifi_event_type_start_channel_scan, NULL);
 
+    return bus_error_success;
+}
+
+bus_error_t get_monitor_done(char *event_name, raw_data_t *p_data, bus_user_data_t *user_data)
+{
+    bool monitor_done;
+
+    (void)event_name;
+    (void)user_data;
+
+    if (p_data == NULL) {
+        return bus_error_invalid_input;
+    }
+    p_data->data_type = bus_data_type_boolean;
+    pthread_mutex_lock(&monitor_done_lock);
+    monitor_done = is_monitor_done;
+    pthread_mutex_unlock(&monitor_done_lock);
+    p_data->raw_data.b = monitor_done;
+    p_data->raw_data_len = sizeof(p_data->raw_data.b);
+    return bus_error_success;
+}
+
+bus_error_t get_tx_power(char *event_name, raw_data_t *p_data, bus_user_data_t *user_data)
+{
+    (void)user_data;
+
+    wifi_util_error_print(WIFI_EM, "%s:%d: --------->>>> transmit power GET\n",
+            __func__, __LINE__);
+
+    if (event_name == NULL || p_data == NULL) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: invalid TX power GET arguments\n", __func__,
+            __LINE__);
+        return bus_error_invalid_input;
+    }
+    if (strcmp(event_name, WIFI_EM_GET_TX_POWER) != 0) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: unsupported TX power property %s\n", __func__,
+            __LINE__, event_name);
+        return bus_error_invalid_namespace;
+    }
+
+    UINT tx_power[MAX_NUM_RADIOS];
+    unsigned int num_radios;
+    if (!wifi_em_refresh_tx_power(tx_power, &num_radios)) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: transmit power unavailable; retry GET\n",
+            __func__, __LINE__);
+        return bus_error_general;
+    }
+
+    wifi_mgr_t *wifi_mgr = get_wifimgr_obj();
+    if (wifi_mgr == NULL) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: Wi-Fi manager unavailable\n", __func__, __LINE__);
+        return bus_error_general;
+    }
+    wifi_platform_property_t *wifi_prop = &wifi_mgr->hal_cap.wifi_prop;
+    const unsigned int num_radio_interfaces =
+        sizeof(wifi_prop->radio_interface_map) / sizeof(wifi_prop->radio_interface_map[0]);
+    if (num_radios > EM_MAX_RADIO_PER_AGENT) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: radio count %u exceeds response capacity\n",
+            __func__, __LINE__, num_radios);
+        return bus_error_general;
+    }
+
+    em_tx_power_response_t response = { 0 };
+    response.radio_count = num_radios;
+    const size_t response_len = offsetof(em_tx_power_response_t, radios) +
+        num_radios * sizeof(response.radios[0]);
+    for (unsigned int i = 0; i < num_radios; i++) {
+        bool ruid_found = false;
+        for (unsigned int j = 0; j < num_radio_interfaces; j++) {
+            radio_interface_mapping_t *radio_interface = &wifi_prop->radio_interface_map[j];
+            if (radio_interface->radio_index == i &&
+                mac_address_from_name(radio_interface->interface_name, response.radios[i].ruid) ==
+                    RETURN_OK) {
+                ruid_found = true;
+                break;
+            }
+        }
+        if (!ruid_found) {
+            wifi_util_error_print(WIFI_EM, "%s:%d: unable to find RUID for radio_index=%u\n",
+                __func__, __LINE__, i);
+            return bus_error_general;
+        }
+
+        uint32_t tx_power_bits = (uint32_t)tx_power[i];
+        memcpy(&response.radios[i].tx_power, &tx_power_bits, sizeof(tx_power_bits));
+    }
+
+    unsigned char *response_bytes = malloc(response_len);
+    if (response_bytes == NULL) {
+        wifi_util_error_print(WIFI_EM, "%s:%d: failed to allocate TX power response\n", __func__,
+            __LINE__);
+        return bus_error_general;
+    }
+    memcpy(response_bytes, &response, response_len);
+
+    p_data->data_type = bus_data_type_bytes;
+    p_data->raw_data.bytes = response_bytes;
+    p_data->raw_data_len = (uint32_t)response_len;
     return bus_error_success;
 }
 
@@ -4029,56 +4418,27 @@ static int em_send_action_frame(void *data)
     UCHAR out_dialog = rand() % 256;
     wifi_mgr_t *wifi_mgr = get_wifimgr_obj();
     wifi_platform_property_t *wifi_prop = &wifi_mgr->hal_cap.wifi_prop;
-    unsigned int num_of_radios = getNumberRadios();
-    wifi_vap_info_map_t *vap_map;
 
     beacon_query_params_t *query = (beacon_query_params_t *)data;
     wifi_BeaconRequest_t *params = &query->data;
-    int ap_index = RETURN_ERR;
+    int ap_index;
 
-    for (unsigned int i = 0; i < num_of_radios; i++) {
-        vap_map = (wifi_vap_info_map_t *)get_wifidb_vap_map(i);
-        if (vap_map == NULL) {
-            continue;
-        }
-
-        for (int j = 0; j < vap_map->num_vaps; j++) {
-            if (memcmp(params->bssid, vap_map->vap_array[j].u.bss_info.bssid, sizeof(mac_addr_t)) ==
-                0) {
-                ap_index = vap_map->vap_array[j].vap_index;
-                break;
-            }
-            /* The queried bssid may be the AP MLD address (used for the assoc
-             * exchange itself) rather than any single link's own bssid; resolve
-             * it to one of that MLD's links so the HAL can still be reached and
-             * map the request out to all of the STA's established links. */
-            if (memcmp(params->bssid,
-                    vap_map->vap_array[j].u.bss_info.mld_info.common_info.mld_addr,
-                    sizeof(mac_addr_t)) == 0) {
-                ap_index = vap_map->vap_array[j].vap_index;
-                break;
-            }
-        }
-
-        if (ap_index != RETURN_ERR) {
-            break;
-        }
-    }
+    /* The request goes out on the BSS the STA is associated to (its association
+     * link for an MLD); params->bssid is the BSS the STA is asked to measure and
+     * is passed to the HAL as-is. */
+    ap_index = get_ap_index_from_clientmac(query->sta_mac);
 
     to_mac_str((unsigned char *)query->sta_mac, client_mac);
     to_mac_str((unsigned char *)params->bssid, bssid_str);
     wifi_util_dbg_print(WIFI_EM,
         "%s:%d: Sending beacon query action frame for mac %s with ap_index %d bssid:%s\n", __func__,
         __LINE__, client_mac, ap_index, bssid_str);
-    if (ap_index == RETURN_ERR) {
-        wifi_util_error_print(WIFI_EM, "%s:%d Failed to resolve ap_index for bssid:%s\n", __func__,
-            __LINE__, bssid_str);
+    if (ap_index < 0) {
+        wifi_util_error_print(WIFI_EM, "%s:%d STA %s is not associated to any BSS\n", __func__,
+            __LINE__, client_mac);
         return RETURN_ERR;
     }
 
-    /* The queried bssid (whether the AP MLD address or one of its per-link
-     * addresses) is passed to the HAL as-is; the HAL decides whether it
-     * identifies the STA's whole MLD and fans the request out accordingly. */
     unsigned int radio_index = get_radio_index_for_vap_index(wifi_prop, ap_index);
     wifi_radio_operationParam_t *radio_oper_param =
         (wifi_radio_operationParam_t *)get_wifidb_radio_map(radio_index);
@@ -4132,8 +4492,6 @@ static int em_send_action_frame(void *data)
         params->opClass = global_op_class;
         params->channel = radio_oper_param->channel;
     }
-
-    params->duration = 200;
 
     /* channel=255 requires a Channel Report subelement listing primary channels.
      * If one is present (now containing correct 20 MHz primary channels), use it
@@ -4246,9 +4604,12 @@ int em_init(wifi_app_t *app, unsigned int create_flag)
     em_config_t *policy_config = &app->data.u.em_data.em_config;
 
     bus_data_element_t dataElements[] = {
-        { WIFI_EM_CHANNEL_SCAN_REQUEST,     bus_element_type_method,
-         { NULL, start_channel_scan, NULL, NULL, NULL, NULL },                                               slow_speed, ZERO_TABLE,
-         { bus_data_type_bytes, true, 0, 0, 0, NULL }                                                                                                                               },
+        { WIFI_EM_GET_TX_POWER,             bus_element_type_property, { get_tx_power, NULL, NULL, NULL, NULL, NULL },       slow_speed,
+         ZERO_TABLE,                                                                                                                                 { bus_data_type_bytes, false, 0, 0, 0, NULL }   },
+        { WIFI_EM_MONITOR_DONE,             bus_element_type_property, { get_monitor_done, NULL, NULL, NULL, NULL, NULL },
+         slow_speed,                                                                                                                     ZERO_TABLE, { bus_data_type_boolean, false, 0, 0, 0, NULL } },
+        { WIFI_EM_CHANNEL_SCAN_REQUEST,     bus_element_type_method,   { NULL, start_channel_scan, NULL, NULL, NULL, NULL },
+         slow_speed,                                                                                                                     ZERO_TABLE, { bus_data_type_bytes, true, 0, 0, 0, NULL }   },
         { WIFI_SET_DISCONN_STEADY_STATE,    bus_element_type_method,
          { NULL, set_disconn_steady_state, NULL, NULL, NULL, NULL },                                         slow_speed, ZERO_TABLE,
          { bus_data_type_none, true, 0, 0, 0, NULL }                                                                                                                                },
@@ -4276,10 +4637,14 @@ int em_init(wifi_app_t *app, unsigned int create_flag)
          { NULL, NULL, NULL, NULL, NULL, NULL },                                                             slow_speed, ZERO_TABLE,
          { bus_data_type_string, false, 0, 0, 0, NULL }                                                                                                                             },
         { WIFI_EM_CLIENT_ASSOC_CTRL_REQ,    bus_element_type_method,
-         { NULL, cacr_set_client_acl_rules, NULL, NULL, NULL, NULL },                                        slow_speed, ZERO_TABLE,
-         { bus_data_type_string, true, 0, 0, 0, NULL }                                                                                                                              },
-        { WIFI_EM_FAILED_CONNECTION,        bus_element_type_event,  { NULL, NULL, NULL, NULL, NULL, NULL },
-         slow_speed,                                                                                                     ZERO_TABLE, { bus_data_type_string, false, 0, 0, 0, NULL } }
+         { NULL, cacr_set_client_acl_rules, NULL, NULL, NULL, NULL },                                                        slow_speed, ZERO_TABLE,
+         { bus_data_type_string, true, 0, 0, 0, NULL }                                                                                                                                              },
+        { WIFI_EM_FAILED_CONNECTION,        bus_element_type_event,    { NULL, NULL, NULL, NULL, NULL, NULL },               slow_speed,
+         ZERO_TABLE,                                                                                                                                 { bus_data_type_string, false, 0, 0, 0, NULL } },
+        { WIFI_EM_CLIENT_DISASSOC_STATS,    bus_element_type_event,    { NULL, NULL, NULL, NULL, NULL, NULL },               slow_speed,
+         ZERO_TABLE,                                                                                                                                 { bus_data_type_string, false, 0, 0, 0, NULL }  },
+        { WIFI_EM_BACKHAUL_STEER,           bus_element_type_method,   { NULL, em_backhaul_steer, NULL, NULL, NULL, NULL },
+         slow_speed,                                                                                                                     ZERO_TABLE, { bus_data_type_bytes, true, 0, 0, 0, NULL }    }
     };
 
     policy_config->btm_steering_dslw_policy.sta_count = 0;
