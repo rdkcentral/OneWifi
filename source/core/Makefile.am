@@ -165,6 +165,13 @@ OneWifi_SOURCES += $(top_srcdir)/source/apps/sta_mgr/wifi_sta_mgr.c
 OneWifi_CPPFLAGS += -DONEWIFI_STA_MGR_APP_SUPPORT
 endif
 
+if ONEWIFI_EASYCONNECT_APP_SUPPORT
+# Provides Device.WiFi.EC.TriggerStaScan and Device.WiFi.EC.BSSInfo used by the
+# EasyMesh agent to build the DPP presence announcement channel list
+OneWifi_SOURCES += $(top_srcdir)/source/apps/easyconnect/wifi_easyconnect.c
+OneWifi_CPPFLAGS += -I$(top_srcdir)/source/apps/easyconnect -DONEWIFI_EASYCONNECT_APP_SUPPORT
+endif
+
 if SM_APP_SUPPORT
 OneWifi_SOURCES += $(top_srcdir)/source/apps/sm/wifi_sm.c $(top_srcdir)/source/apps/sm/sm_utils.c $(top_srcdir)/source/apps/sm/sm_report.c $(top_srcdir)/source/apps/sm/sm_client_cache.c $(top_srcdir)/source/apps/sm/sm_client_report.c $(top_srcdir)/source/apps/sm/sm_survey_cache.c $(top_srcdir)/source/apps/sm/sm_survey_report.c $(top_srcdir)/source/apps/sm/sm_neighbor_cache.c $(top_srcdir)/source/apps/sm/sm_neighbor_report.c
 endif

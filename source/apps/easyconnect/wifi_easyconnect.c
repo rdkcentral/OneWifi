@@ -107,7 +107,7 @@ static void handle_hal_event(wifi_app_t *app, wifi_event_subtype_t event_subtype
     }
 }
 
-static bus_error_t event_sub_handler(char *eventName, bus_event_sub_action_t action,
+static __attribute__((unused)) bus_error_t event_sub_handler(char *eventName, bus_event_sub_action_t action,
     int32_t interval, bool *autoPublish)
 {
     uint32_t radio_idx = 0;
@@ -167,7 +167,30 @@ static void start_sta_channel_scan(void *data, unsigned int len)
 
     wifi_prop = &mgr->hal_cap.wifi_prop;
 
-    for (unsigned int k = 0;
+    /* The request carries the bSTA interface MAC; resolve it to its radio first */
+    for (unsigned int r = 0; r < getNumberRadios() && !found_radio; r++) {
+        wifi_vap_info_map_t *vap_map = &mgr->radio_config[r].vaps.vap_map;
+        for (unsigned int v = 0; v < vap_map->num_vaps; v++) {
+            wifi_vap_info_t *vap = &vap_map->vap_array[v];
+            if (vap->vap_mode == wifi_vap_mode_sta &&
+                memcmp(vap->u.sta_info.mac, scan_req->ruid, sizeof(mac_addr_t)) == 0) {
+                for (unsigned int k = 0; k < (sizeof(wifi_prop->radio_interface_map) /
+                         sizeof(radio_interface_mapping_t)); k++) {
+                    if ((unsigned int)wifi_prop->radio_interface_map[k].radio_index == r) {
+                        radio_iface_map = &wifi_prop->radio_interface_map[k];
+                        found_radio = true;
+                        wifi_util_dbg_print(WIFI_EC,
+                            "%s:%d Scan on bSTA " MACSTRFMT " vap %d radio %u\n", __func__,
+                            __LINE__, MAC2STR(scan_req->ruid), vap->vap_index, r);
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    for (unsigned int k = 0; !found_radio &&
          k < (sizeof(wifi_prop->radio_interface_map) / sizeof(radio_interface_mapping_t)); k++) {
         radio_iface_map = &(wifi_prop->radio_interface_map[k]);
         if (radio_iface_map == NULL) {
@@ -226,8 +249,15 @@ static void start_sta_channel_scan(void *data, unsigned int len)
         }
     }
 
+    // The HAL filters STA scan results by the configured SSID; DPP needs every BSS to find CCE
+    if (wifi_hal_setScanAllSsids(radio_iface_map->radio_index, true) != RETURN_OK) {
+        wifi_util_error_print(WIFI_EC, "%s:%d Failed to request all-SSID scan on radio: %d\n",
+            __func__, __LINE__, radio_iface_map->radio_index);
+    }
+
     if (wifi_hal_startScan(radio_iface_map->radio_index, WIFI_RADIO_SCAN_MODE_OFFCHAN, SCAN_DWELL_MS,
             num_channels, channels) != RETURN_OK) {
+        wifi_hal_setScanAllSsids(radio_iface_map->radio_index, false);
         wifi_util_error_print(WIFI_EC, "%s:%d Failed to start station scan on radio: %d\n",
             __func__, __LINE__, radio_iface_map->radio_index);
         return;
@@ -288,6 +318,7 @@ int easyconnect_event(wifi_app_t *app, wifi_event_t *event)
             event->event_type);
         break;
     }
+    return RETURN_OK;
 }
 
 int easyconnect_init(wifi_app_t *app, unsigned int create_flags)
