@@ -3374,6 +3374,9 @@ webconfig_error_t translate_from_easymesh_bssinfo_to_vap_per_radio(webconfig_sub
                         snprintf(vap->u.bss_info.ssid, sizeof(vap->u.bss_info.ssid), "%s", radio_config->ssid[k]);
                         update_security_from_easymesh(&vap->u.bss_info.security, radio_config->password[k]);
                         vap->u.bss_info.enabled = radio_config->enable[k];
+                        if (radio_config->advertisement_present[k]) {
+                            vap->u.bss_info.showSsid = radio_config->advertisement[k];
+                        }
                     } else if (vap->vap_mode == wifi_vap_mode_sta) {
                         vap->u.sta_info.security.mode = translate_auth_type_from_easymesh(radio_config->authtype[k]);
                         snprintf(vap->u.sta_info.ssid, sizeof(vap->u.sta_info.ssid), "%s", radio_config->ssid[k]);
@@ -3619,6 +3622,9 @@ webconfig_error_t translate_from_easymesh_bssinfo_to_vap_object(webconfig_subdoc
                             snprintf(vap->u.bss_info.security.u.key.key,
                                 sizeof(vap->u.bss_info.security.u.key.key), "%s", radio_config->password[k]);
                             vap->u.bss_info.enabled = radio_config->enable[k];
+                            if (radio_config->advertisement_present[k]) {
+                                vap->u.bss_info.showSsid = radio_config->advertisement[k];
+                            }
                         } else if (vap->vap_mode == wifi_vap_mode_sta) {
                             vap->u.sta_info.security.mode = radio_config->authtype[k];
                             if(vap->u.sta_info.security.mode == wifi_security_mode_wpa3_transition) {
